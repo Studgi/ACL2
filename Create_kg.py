@@ -22,6 +22,7 @@ from pathlib import Path
 
 try:
     from neo4j import GraphDatabase
+    from neo4j.exceptions import AuthError, ServiceUnavailable
 except ImportError:  # pragma: no cover
     sys.exit("The neo4j driver is not installed.  Run:  pip install neo4j")
 
@@ -477,7 +478,20 @@ def main():
         settings["URI"], auth=(settings["USERNAME"], settings["PASSWORD"])
     )
     try:
-        neo4j_driver.verify_connectivity()
+        try:
+            neo4j_driver.verify_connectivity()
+        except AuthError:
+            sys.exit(
+                f"Neo4j rejected the credentials in config.txt "
+                f"(URI {settings['URI']}, USERNAME {settings['USERNAME']}).  "
+                f"Check the PASSWORD entry."
+            )
+        except ServiceUnavailable:
+            sys.exit(
+                f"Could not reach a Neo4j server at {settings['URI']}.  "
+                f"Check that the server is running and that the URI is right."
+            )
+
         with neo4j_driver.session(database=database) as session:
             print("\nCreating uniqueness constraints")
             for label, key in CONSTRAINTS:
