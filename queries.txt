@@ -1,0 +1,74 @@
+//1. Query 1
+MATCH (res:Result)-[:FOR_RACE]->(r:Race)-[:IN_SEASON]->(s:Season {year: 2021})
+MATCH (res)-[:BY_DRIVER]->(d:Driver)
+WITH d,
+     sum(coalesce(res.points, 0.0)) AS Points,
+     sum(CASE WHEN res.position = 1 THEN 1 ELSE 0 END) AS Wins
+RETURN d.forename + ' ' + d.surname AS Driver,
+       round(Points, 2) AS Points,
+       Wins AS Wins
+ORDER BY Points DESC, Wins DESC
+
+//2. Query 2
+MATCH (res:Result)-[:FOR_RACE]->(r:Race)-[:IN_SEASON]->(s:Season)
+WHERE s.year >= 2014 AND s.year <= 2021
+MATCH (res)-[:FOR_CONSTRUCTOR]->(c:Constructor)
+MATCH (res)-[:HAS_STATUS]->(st:Status)
+WITH c,
+     count(res) AS Entries,
+     sum(CASE WHEN st.status = 'Finished' OR st.status STARTS WITH '+' THEN 1 ELSE 0 END) AS Classified
+WHERE Entries >= 100
+RETURN c.constructor_name AS Constructor,
+       Entries AS Entries,
+       Classified AS Classified,
+       round(toFloat(Classified) / Entries, 4) AS Reliability
+ORDER BY Reliability DESC
+
+//3. Query 3
+MATCH (hres:Result)-[:BY_DRIVER]->(:Driver {driverId: 1})
+MATCH (hres)-[:FOR_RACE]->(r:Race)
+MATCH (hres)-[:FOR_CONSTRUCTOR]->(c:Constructor)
+MATCH (bres:Result)-[:BY_DRIVER]->(:Driver {driverId: 822})
+MATCH (bres)-[:FOR_RACE]->(r)
+MATCH (bres)-[:FOR_CONSTRUCTOR]->(c)
+RETURN c.constructor_name AS Constructor,
+       count(DISTINCT r) AS Shared_Races,
+       sum(CASE WHEN hres.positionOrder < bres.positionOrder THEN 1 ELSE 0 END) AS Hamilton_Ahead,
+       sum(CASE WHEN bres.positionOrder < hres.positionOrder THEN 1 ELSE 0 END) AS Bottas_Ahead
+ORDER BY Shared_Races DESC
+
+//4. Query 4
+MATCH (res:Result)-[:FOR_RACE]->(r:Race)-[:AT_CIRCUIT]->(:Circuit {circuitId: 6})
+WHERE r.date < date('2020-01-01')
+MATCH (res)-[:BY_DRIVER]->(d:Driver)
+MATCH (res)-[:HAS_STATUS]->(st:Status)
+WHERE NOT st.status IN ['Did not qualify', 'Did not prequalify', 'Withdrew']
+WITH d,
+     count(DISTINCT r) AS Starts,
+     avg(toFloat(res.positionOrder)) AS AvgFinish,
+     sum(CASE WHEN res.positionOrder = 1 THEN 1 ELSE 0 END) AS Wins
+WHERE Starts >= 5
+RETURN d.forename + ' ' + d.surname AS Driver,
+       Starts AS Starts,
+       round(AvgFinish, 2) AS Avg_Finish,
+       Wins AS Wins
+ORDER BY Avg_Finish ASC, Wins DESC
+
+//5. Query 5
+MATCH (res:Result)-[:FOR_RACE]->(r:Race)-[:IN_SEASON]->(s:Season)
+WHERE s.year IN [2020, 2021]
+MATCH (res)-[:BY_DRIVER]->(d:Driver)
+MATCH (res)-[:FOR_CONSTRUCTOR]->(c:Constructor)
+WITH d, s.year AS Yr, c.constructorId AS Cid, count(res) AS Entries
+ORDER BY Entries DESC, Cid ASC
+WITH d, Yr, collect(Cid)[0] AS TopCid
+WITH d, collect({yr: Yr, cid: TopCid}) AS Seasons
+WHERE size(Seasons) = 2
+WITH d,
+     head([x IN Seasons WHERE x.yr = 2020 | x.cid]) AS Cid2020,
+     head([x IN Seasons WHERE x.yr = 2021 | x.cid]) AS Cid2021
+WHERE Cid2020 <> Cid2021
+WITH d
+ORDER BY d.surname, d.forename
+RETURN count(d) AS Drivers_Changed,
+       collect(d.forename + ' ' + d.surname) AS Drivers
