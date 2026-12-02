@@ -233,6 +233,10 @@ class EntityExtractor:
             "short", "smart", "sharp", "power", "pole", "stop", "stops", "start",
             "round", "season", "wins", "points", "time", "fast", "best", "most",
             "who", "how", "what", "when", "where", "which", "team", "cars", "lead",
+            # Real driver surnames that are far more often ordinary words in a
+            # question than a reference to that driver.  "driver" is the critical
+            # one: Paddy Driver (id 310) otherwise matches almost every question.
+            "driver", "drivers", "said", "love", "rose", "ward", "marsh",
         }
         # Keep notable ambiguous F1 surnames explicit even if short
         explicit_check_surnames = {"hill", "schumacher", "verstappen", "rosberg", "sainz", "villeneuve", "piquet", "magnussen", "fittipaldi", "senna"}

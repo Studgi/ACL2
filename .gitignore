@@ -1,0 +1,21 @@
+# Secrets - never commit these
+.env
+f1-graph-rag/.env
+f1-graph-rag/config.txt
+
+# Generated at runtime
+f1-graph-rag/artifacts/
+f1-graph-rag/logs/
+f1-graph-rag/evaluation/results/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.ipynb_checkpoints/

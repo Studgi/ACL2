@@ -74,12 +74,21 @@ PREDICTION_CASES = [
 ]
 
 
-def check_numbers_grounded(answer: str, rows: list[dict]) -> tuple[bool, bool]:
+def check_numbers_grounded(
+    answer: str, rows: list[dict], question: str = ""
+) -> tuple[bool, bool]:
     """
     Returns (answer_correctness, faithfulness):
     - correctness: key numeric values from gold rows appear in answer
     - faithfulness: answer introduces no numbers absent from retrieved rows
+
+    Numbers that appear in the user's own question are not "introduced" by the
+    model, so they are excluded.  Without this, a model that correctly says
+    "the data does not cover 2014-2021" is scored as unfaithful for repeating
+    the years it was asked about - penalising exactly the behaviour we want.
     """
+    question_nums = set(re.findall(r"\b\d+(?:\.\d+)?\b", question))
+
     if not rows:
         has_no_data = bool(re.search(r"\b(no data|no .* data|not have|insufficient|none)\b", answer, re.I))
         return has_no_data, has_no_data
@@ -87,8 +96,11 @@ def check_numbers_grounded(answer: str, rows: list[dict]) -> tuple[bool, bool]:
     gold_text = " ".join(str(v) for r in rows for v in r.values() if v is not None)
     gold_nums = set(re.findall(r"\b\d+(?:\.\d+)?\b", gold_text))
     ans_nums = set(re.findall(r"\b\d+(?:\.\d+)?\b", answer))
-    # Ignore trivial list numbering 1..3
-    extra_nums = {n for n in ans_nums if n not in gold_nums and n not in {"1", "2", "3"}}
+    # Ignore trivial list numbering 1..3 and anything the question itself named.
+    extra_nums = {
+        n for n in ans_nums
+        if n not in gold_nums and n not in question_nums and n not in {"1", "2", "3"}
+    }
     correct = len(gold_nums & ans_nums) >= 1 if gold_nums else True
     faithful = len(extra_nums) == 0
     return correct, faithful
@@ -129,7 +141,7 @@ def main() -> None:
 
             for mid, mcfg in settings.models.items():
                 resp = llm.generate(mcfg, msgs, fallback_rows=trace.rows, scope_note=trace.scope_note)
-                corr, faith = check_numbers_grounded(resp.answer, trace.rows)
+                corr, faith = check_numbers_grounded(resp.answer, trace.rows, question=q)
                 records.append({
                     "model": mid, "type": "kg", "correct": corr, "faithful": faith,
                     "ood_refused": None, "latency_ms": resp.latency_ms,

@@ -123,10 +123,14 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
         MATCH (res:Result)-[:FOR_CONSTRUCTOR]->(con:Constructor {constructorId: $constructorId})
         MATCH (res)-[:FOR_RACE]->(r:Race)-[:IN_SEASON]->(s:Season)
         MATCH (res)-[:HAS_STATUS]->(st:Status)
-        OPTIONAL MATCH (r)-[:AT_CIRCUIT]->(c:Circuit)
+        // The year filter must NOT sit under an OPTIONAL MATCH: there it only
+        // decides whether the optional pattern binds, never drops a row, which
+        // silently returned the constructor's entire history.
         WHERE ($startYear IS NULL OR s.year >= $startYear)
           AND ($endYear IS NULL OR s.year <= $endYear)
-          AND ($circuitId IS NULL OR c.circuitId = $circuitId)
+          AND ($circuitId IS NULL OR EXISTS {
+                MATCH (r)-[:AT_CIRCUIT]->(ci:Circuit) WHERE ci.circuitId = $circuitId
+              })
         WITH con, count(res) AS entries,
              sum(CASE WHEN st.status = 'Finished' OR st.status STARTS WITH '+' THEN 1 ELSE 0 END) AS classified_finishes,
              sum(CASE WHEN res.positionOrder = 1 THEN 1 ELSE 0 END) AS wins,
@@ -153,7 +157,9 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
     #    qualifying head-to-head, points in shared races)
     # ------------------------------------------------------------------
     if intent == "head_to_head":
-        if re.search(r"\b(qualif|pole|outqualif)\b", q):
+        # "qualif" is matched without a trailing boundary so that qualifying,
+        # qualified and outqualified all route here.
+        if re.search(r"qualif|\bpole", q):
             cypher = """
             MATCH (q1:Qualifying)-[:BY_DRIVER]->(d1:Driver {driverId: $driver1Id}),
                   (q1)-[:FOR_RACE]->(r:Race)<-[:FOR_RACE]-(q2:Qualifying)-[:BY_DRIVER]->(d2:Driver {driverId: $driver2Id}),
@@ -294,7 +300,12 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
     #    Q3 appearances, race qualifying top 10)
     # ------------------------------------------------------------------
     if intent == "qualifying_grid":
-        if re.search(r"\b(gain|gained|places|positions|climb|overtook|from\s+the\s+grid)\b", q):
+        # "positions" alone is too broad - it also appears in "pole positions",
+        # which is a qualifying-stats question, not a places-gained one.
+        if (
+            re.search(r"\b(gain|gained|gains|places|climb|overtook)\b|\bfrom\s+the\s+grid\b", q)
+            and not re.search(r"\bpole", q)
+        ):
             cypher = """
             MATCH (res:Result)-[:FOR_RACE]->(r:Race)-[:AT_CIRCUIT]->(c:Circuit)
             MATCH (res)-[:BY_DRIVER]->(d:Driver)
@@ -443,7 +454,9 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
     #    points leader, drivers per season/team, races in season)
     # ------------------------------------------------------------------
     if intent == "season_history":
-        if start_year and end_year and start_year != end_year and re.search(r"\b(chang|switch|mov|transfer)\b", q):
+        # Stems are matched without a trailing boundary so that changed, moved,
+        # switching and transferred all route here.
+        if start_year and end_year and start_year != end_year and re.search(r"\b(chang|switch|mov|transfer)", q):
             cypher = """
             MATCH (res1:Result)-[:BY_DRIVER]->(d:Driver),
                   (res1)-[:FOR_CONSTRUCTOR]->(c1:Constructor),

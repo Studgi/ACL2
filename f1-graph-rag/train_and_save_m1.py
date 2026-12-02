@@ -28,6 +28,13 @@ from src.prediction.feature_builder import (
 
 RANDOM_SEED = 42
 
+# Milestone 3 section 4.b: "using the threshold you selected in Milestone 1".
+# Milestone 1 selected 0.809 on the validation split - class_weight="balanced"
+# inflates the predicted probabilities, so 0.5 is not the operating point.
+# The F1-optimal cut is recomputed below purely as a cross-check and is NOT
+# what the application uses.
+MILESTONE1_THRESHOLD = 0.809
+
 
 def best_threshold(y_true: np.ndarray, probabilities: np.ndarray) -> float:
     precision, recall, cuts = precision_recall_curve(y_true, probabilities)
@@ -81,7 +88,8 @@ def main() -> None:
     model = HistGradientBoostingClassifier(**gb_params).fit(Xt_train, y_train)
 
     p_val = model.predict_proba(Xt_val)[:, 1]
-    threshold = best_threshold(y_val, p_val)
+    recomputed = best_threshold(y_val, p_val)
+    threshold = MILESTONE1_THRESHOLD
 
     # Global SHAP summary from Milestone 1 Section 11.1
     explainer = shap.TreeExplainer(model)
@@ -123,7 +131,8 @@ def main() -> None:
     joblib.dump(bundle, bundle_path)
     print(f"Saved Milestone 1 bundle -> {bundle_path.resolve()}")
     print(f"  Features: {len(FEATURES)} raw -> {len(feature_names_out)} after missing indicators")
-    print(f"  Validation threshold: {threshold:.4f}")
+    print(f"  Threshold in use (Milestone 1): {threshold:.4f}")
+    print(f"  F1-optimal cut on this rebuild (cross-check only): {recomputed:.4f}")
     print(f"  Top global SHAP features: {global_shap_summary[:4]}")
 
 

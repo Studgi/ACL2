@@ -76,6 +76,16 @@ class SavedPodiumPredictor:
           - meta: race_label, race_date_iso, actual_finish, constructorId, circuitId
         """
         df = self.history_table
+        # With no identifying filter at all (the blank manual form) every row
+        # matches, and taking "the latest matching race" would seed the form
+        # with one arbitrary driver's real result - including their actual
+        # finish.  Fall through to the training-median defaults instead.
+        has_filter = (
+            driver_id is not None
+            or season is not None
+            or circuit_id is not None
+            or bool(race_name)
+        )
         sub = df.copy()
         if driver_id is not None:
             sub = sub[sub["driverId"] == driver_id]
@@ -98,7 +108,7 @@ class SavedPodiumPredictor:
             "circuitId": circuit_id,
         }
 
-        if len(sub) > 0:
+        if has_filter and len(sub) > 0:
             # Take the latest matching race row
             row = sub.sort_values("date").iloc[-1]
             meta["driver_name"] = str(row["driver_full_name"])

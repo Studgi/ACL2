@@ -1,0 +1,511 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{tcolorbox}
+\usepackage{array}
+\usepackage{caption}
+
+\definecolor{f1blue}{HTML}{15317E}
+\definecolor{f1grey}{HTML}{5A5A5A}
+\definecolor{callout}{HTML}{F4F6FA}
+
+\hypersetup{colorlinks=true, linkcolor=f1blue, urlcolor=f1blue}
+\captionsetup{font=small, labelfont={bf,color=f1blue}}
+\setlist{nosep, leftmargin=1.3em}
+
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\nb}[1]{\textcolor{f1grey}{\small #1}}
+
+\newtcolorbox{keybox}[1]{colback=callout, colframe=f1blue, boxrule=0.6pt,
+  arc=2pt, left=6pt, right=6pt, top=5pt, bottom=5pt, title={\bfseries #1}}
+
+\title{\vspace{-1.4cm}\textcolor{f1blue}{\Huge\bfseries Formula 1 Graph-RAG Assistant}\\[0.25cm]
+       \Large Milestone 3 --- Analytical Report}
+\author{}
+\date{\today}
+
+\begin{document}
+\maketitle
+\vspace{-1.2cm}
+
+\begin{keybox}{What this system does}
+A user asks a Formula 1 question in natural language. The system classifies the
+intent, extracts the entities, runs a \emph{parameterised} Cypher template against the
+unchanged Milestone 2 knowledge graph, and passes \emph{only} the retrieved rows to a
+language model, which turns them into a sentence. A second path loads the saved
+Milestone 1 podium model, scores one pre-race feature row, and explains the
+prediction from live SHAP and LIME output.
+
+\medskip
+\textbf{The language model never writes Cypher and never supplies a fact.} The graph and
+the model supply the facts; the language model only supplies the prose.
+\end{keybox}
+
+\section{System architecture}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/architecture.png}
+\caption{The pipeline. Preprocessing (1a, 1b) feeds retrieval (2), which feeds the
+language model (3), which feeds the interface (5). The prediction path (4a--4c) is
+separate but is grounded by the same graph, restricted to races strictly before the
+scored race. Regenerate with \code{python report/make\_architecture.py}.}
+\end{figure}
+
+\noindent Three properties of the design are worth stating explicitly, because each one
+is a requirement the brief sets:
+
+\begin{itemize}
+  \item \textbf{The Milestone 2 schema is unchanged.} No node label, relationship type
+        or property was renamed, removed or added. The graph still holds exactly
+        \textbf{51{,}113 nodes} and \textbf{163{,}510 relationships}.
+  \item \textbf{Pre-race features are not taken from the graph.} Championship standings
+        are deliberately absent from the Milestone 2 schema, so the feature builder
+        recomputes all 24 features from the Milestone 1 CSVs under the same leakage
+        rules: \code{shift(1)} before every rolling window, and a backward
+        \code{merge\_asof} with \code{allow\_exact\_matches=False} for standings.
+  \item \textbf{The podium model is loaded, never refit.} \code{train\_and\_save\_m1.py}
+        serialises the model, its preprocessing pipeline, the explainer background and
+        the Milestone 1 threshold once; the application only calls \code{joblib.load}.
+\end{itemize}
+
+\section{Question types and examples}
+
+Ten intents are defined: the seven families named in the brief, one additional family
+(\emph{retirements and reliability}), plus the out-of-scope and podium-prediction
+intents. Roughly seventeen named Cypher templates serve them; one intent may route to
+several templates depending on which entities are present. Every template is
+parameterised --- \textbf{no user text is ever concatenated into Cypher} --- and every
+template ends in an aggregation or a \code{LIMIT}, so the context handed to the language
+model stays small.
+
+\begin{longtable}{@{}p{0.185\textwidth} p{0.215\textwidth} p{0.26\textwidth} p{0.26\textwidth}@{}}
+\caption{The ten intents. Every figure in the right-hand column was produced by running
+the named template against the live graph.}\\
+\toprule
+\textbf{Intent} & \textbf{Entities used} & \textbf{Example question} & \textbf{Result of the template}\\
+\midrule
+\endfirsthead
+\multicolumn{4}{@{}l}{\itshape \small continued from the previous page}\\
+\toprule
+\textbf{Intent} & \textbf{Entities used} & \textbf{Example question} & \textbf{Result of the template}\\
+\midrule
+\endhead
+\bottomrule
+\endlastfoot
+\code{driver\_perfor\-mance} & driver, circuit, year range &
+How many wins did Hamilton have at Silverstone before 2020? &
+13 starts, \textbf{6 wins}, via \code{driver\_perfor\-mance\_at\_circuit}\\
+\addlinespace
+\code{constructor\_\-performance} & constructor, year range &
+How reliable was Williams between 2014 and 2021? &
+320 entries, 266 classified, \textbf{83.13\,\%} finish rate, 0 wins\\
+\addlinespace
+\code{head\_to\_head} & driver, driver2, constructor &
+Who finished ahead more often, Norris or Ricciardo at McLaren? &
+44 shared races, \textbf{Norris 32 -- Ricciardo 12}\\
+\addlinespace
+\code{race\_circuit\_\-facts} & race name, season &
+Who won the 2019 German Grand Prix? &
+Verstappen, Vettel, Kvyat at the Hockenheimring (3 rows)\\
+\addlinespace
+\code{qualifying\_grid} & driver, season &
+How many pole positions did Hamilton take in 2020? &
+16 sessions, \textbf{10 poles}, 16 Q3 appearances\\
+\addlinespace
+\code{pit\_stops\_\-strategy} & race name, season, circuit &
+What was the fastest pit stop at the 2023 Qatar Grand Prix? &
+Piastri, stop 3, lap 43, \textbf{27.489\,s} (10 rows)\\
+\addlinespace
+\code{season\_history} & year range &
+Which drivers changed teams between 2020 and 2021? &
+\textbf{7 drivers}, e.g.\ Sainz McLaren $\rightarrow$ Ferrari\\
+\addlinespace
+\code{retirements\_\-reliability} & race name, season &
+Which drivers did not finish the 2023 Australian Grand Prix? &
+\textbf{8 retirements} with their status reasons\\
+\addlinespace
+\code{podium\_\-prediction} & driver, race, grid &
+Predict Norris at the 2024 Miami Grand Prix &
+Routes to section~\ref{sec:prediction}; no Cypher answer\\
+\addlinespace
+\code{out\_of\_scope} & --- &
+What is Verstappen's salary? &
+Refusal, no Cypher executed, no retrieval trace shown\\
+\end{longtable}
+
+\noindent The brief's structural requirements are met: more than three intents cross two
+or more hops (for example \code{Result}$\rightarrow$\code{Race}$\rightarrow$\code{Circuit}
+and \code{Result}$\rightarrow$\code{Race}$\rightarrow$\code{Season}), more than two take
+multiple entities (head-to-head takes two drivers and a constructor), and six of the ten
+are new relative to the five Milestone 2 verification queries.
+
+\section{Intent classification: the two approaches compared}
+
+Two classifiers were built over the same ten labels: a rule-based one (weighted keyword
+and paraphrase patterns) and a neural one (sentence embeddings from
+\code{all-MiniLM-L6-v2}, nearest intent by cosine similarity, with a minimum score and a
+top-two margin below which the user is asked to rephrase).
+
+\subsection{Why this section reports two different accuracies}
+
+\begin{keybox}{A methodological point that changes how these numbers should be read}
+The 50-question labelled set in \code{evaluation/eval\_intents.py} was used to
+\emph{diagnose} the rule-based classifier's failures, and patterns were then written to
+fix exactly those failures. Accuracy measured on that set afterwards is therefore an
+\textbf{in-sample} figure and overstates real performance.
+
+\medskip
+A second set of 30 questions (\code{evaluation/heldout\_intents.py}) was written
+\emph{after} all tuning stopped, and no rule or seed phrasing was changed in response to
+it. Those are the honest numbers, and they are much lower.
+\end{keybox}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+& \textbf{Tuning set (50 Q)} & \textbf{Held-out set (30 Q)}\\
+\midrule
+Rule-based, before improvement & 56\,\% & ---\\
+Rule-based, after improvement  & \textbf{100\,\%} \nb{(in-sample)} & \textbf{43\,\%}\\
+\addlinespace
+Neural, before improvement     & 46\,\% & ---\\
+Neural, after calibration      & \textbf{66\,\%} \nb{(in-sample)} & \textbf{37\,\%}\\
+\bottomrule
+\end{tabular}
+\caption{Intent accuracy. The in-sample column is reported for transparency, not as a
+performance claim.}
+\end{table}
+
+\subsection{What the confusion matrices show}
+
+Both classifiers fail in the same direction, and it is the safe direction. For the
+rule-based classifier, \textbf{11 of 22} pre-improvement errors and \textbf{11 of 17}
+held-out errors are in-domain questions wrongly sent to \code{out\_of\_scope}: when no
+pattern matches, the classifier refuses rather than guessing. For the neural classifier
+before calibration, \textbf{22 of 50} questions were marked \emph{uncertain} and the user
+was asked to rephrase. Neither failure produces a confidently wrong answer, which is the
+behaviour the brief asks for; but both reduce usefulness.
+
+\subsection{What was changed, and why the neural fix was a calibration problem}
+
+The neural classifier's thresholds were the single biggest lever. Its defaults
+(\code{min\_score}\,=\,0.45, \code{min\_margin}\,=\,0.05) were generic values, but every
+intent here is a family of Formula 1 retrieval questions, so their seed phrasings sit
+close together in the embedding space and the top-two cosine margin is naturally small
+--- frequently below 0.03. A sweep over both thresholds on the labelled set showed the
+margin dominates entirely:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\code{min\_margin} & 0.005 & 0.010 & 0.020 & 0.030 & 0.050\\
+\midrule
+Accuracy & \textbf{66\,\%} & 60\,\% & 54\,\% & 48\,\% & 46\,\%\\
+Marked \emph{uncertain} & 6 & 10 & 15 & 18 & 22\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent \code{min\_score} made almost no difference below 0.30, because few questions
+score that low at all. The deployed setting is \code{min\_score}\,=\,0.30,
+\code{min\_margin}\,=\,0.005: joint-best accuracy, the highest score floor among the
+ties, and still six genuine rephrase requests so the required behaviour remains
+observable.
+
+The rule-based classifier needed two kinds of change. Some were genuine bugs that no
+phrasing could have survived --- three routers used patterns of the form
+\code{\textbackslash b(chang|switch|mov)\textbackslash b}, where the trailing word
+boundary makes \code{chang} unable to match \emph{changed}. Those fixes generalise. The
+rest were added paraphrase vocabulary (\emph{rostrum}, \emph{took victory}, \emph{top
+three finishers}), and those are the part that does not generalise, which is precisely
+what the held-out set exposes.
+
+\subsection{Which classifier is deployed}
+
+\textbf{The rule-based classifier is deployed}, on three grounds. It is more accurate on
+both sets (43\,\% versus 37\,\% held out). It is deterministic, so a question routes the
+same way every time, which matters for a system whose selling point is reproducible
+grounding. And after calibration the neural classifier under-refuses: on the held-out set
+it sends two of three out-of-scope questions to an in-domain intent, including
+\emph{``Recommend a good hotel near the Monaco paddock''}, whereas the rule-based
+classifier refuses all of them. Lower margins bought recall at the cost of out-of-scope
+precision, and for this system that is the wrong trade.
+
+\section{Language model comparison}
+
+Four models were compared over three families and four sizes, all on Groq's free tier,
+on identical prompts and identical retrieved context. The 120B/20B pair isolates
+\emph{size} within one family; the 20B, 27B and 7B models compare \emph{families} at
+broadly similar scale.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+\textbf{Model} & \textbf{Correct} & \textbf{Faithful} & \textbf{OOD refusal}
+& \textbf{Latency} & \textbf{In tok.} & \textbf{Out tok.}\\
+\midrule
+\multicolumn{7}{@{}l}{\itshape Zero-shot}\\
+Qwen 3.8 27B   & \textbf{1.00} & \textbf{0.96} & 1.00 & \textbf{801\,ms}  & 482 & \textbf{60}\\
+GPT-OSS 120B   & 0.60 & 0.60 & 1.00 & 1032\,ms & 506 & 170\\
+GPT-OSS 20B    & 0.64 & 0.48 & 1.00 & 807\,ms  & 506 & 161\\
+ALLaM 2 7B     & 0.76 & 0.36 & 1.00 & 1783\,ms & 552 & 109\\
+\addlinespace
+\multicolumn{7}{@{}l}{\itshape Few-shot}\\
+Qwen 3.8 27B   & \textbf{1.00} & 0.92 & 1.00 & 933\,ms  & 749 & 62\\
+GPT-OSS 120B   & 0.56 & 0.52 & 1.00 & 1081\,ms & 764 & 204\\
+GPT-OSS 20B    & 0.68 & 0.52 & 1.00 & 814\,ms  & 734 & 181\\
+ALLaM 2 7B     & 0.64 & 0.24 & 1.00 & 7230\,ms & 854 & 149\\
+\bottomrule
+\end{tabular}
+\caption{32 question-answering items per model per prompting style. \emph{Correct} =
+numbers from the retrieved rows appear in the answer. \emph{Faithful} = the answer
+introduces no number absent from those rows.}
+\end{table}
+
+\noindent Three findings, in order of how much they matter:
+
+\textbf{Qwen 3.8 27B wins on every axis simultaneously} --- most correct, most faithful,
+fastest, and roughly a third of the output tokens of the GPT-OSS models. It is deployed
+as the default in the chat view. There is no trade-off to argue about.
+
+\textbf{Larger is not better.} GPT-OSS 120B does not beat the 20B model (0.60 versus 0.64
+correctness zero-shot, and it is slower). This is the comparison the same-family pairing
+was designed to test, and the explanation is that the task is \emph{extraction from
+supplied context}, not recall of world knowledge --- so additional parameters buy very
+little. A 27B model beating a 120B model on a grounded-answering task is the strongest
+single argument for the Graph-RAG design itself.
+
+\textbf{Both safety behaviours are perfect.} Out-of-scope refusal is 1.00 for all four
+models, and the causal-language flag on prediction explanations is clean (\code{non\_causal\_ok}
+= 1.00) for all four. The constraint that a feature contribution must not be presented as
+a cause held in every case.
+
+\subsection{Zero-shot versus few-shot}
+
+Few-shot prompting \textbf{made the system worse}, which was not the expected result.
+Qwen's faithfulness fell from 0.96 to 0.92; ALLaM's from 0.36 to 0.24 and its correctness
+from 0.76 to 0.64; GPT-OSS 120B's correctness from 0.60 to 0.56. Only GPT-OSS 20B
+improved on both axes. Few-shot also raised input tokens by roughly 50\,\% (482--552
+$\rightarrow$ 734--854) and quadrupled ALLaM's latency to 7.2 seconds.
+
+The likely mechanism is that worked examples supply number patterns for the model to
+imitate, so a model that would otherwise copy the retrieved figures instead produces
+figures shaped like the examples. For a system whose whole purpose is to avoid inventing
+numbers, few-shot examples are an actively harmful prompt feature. \textbf{Zero-shot is
+deployed.}
+
+\section{Podium prediction and its explanation}
+\label{sec:prediction}
+
+The saved Milestone 1 bundle is loaded and scored on one feature row: 24 raw features
+becoming 40 after missing indicators. The operating threshold is \textbf{0.809}, the
+value selected in Milestone 1, as section 4.b of the brief requires. Milestone 1 used
+\code{class\_weight="balanced"}, which inflates predicted probabilities, so 0.5 is not the
+correct operating point. For reference, recomputing the F1-optimal cut on this rebuild
+gives 0.7763; the application uses 0.809 regardless.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+\textbf{Driver} & \textbf{Race} & \textbf{Grid} & \textbf{Probability} & \textbf{Predicted} & \textbf{Actual}\\
+\midrule
+Max Verstappen  & Bahrain 2023  & 1  & 0.953 & podium     & 1 \\
+Lewis Hamilton  & Britain 2021  & 2  & 0.935 & podium     & 1 \\
+Charles Leclerc & Monaco 2022   & 1  & 0.945 & podium     & 4 \\
+Lando Norris    & Miami 2024    & 5  & 0.785 & no podium  & 1 \\
+Yuki Tsunoda    & Italy 2023    & 11 & 0.055 & no podium  & 20\\
+Logan Sargeant  & Bahrain 2023  & 16 & 0.047 & no podium  & 12\\
+\bottomrule
+\end{tabular}
+\caption{The six explanation cases, including predicted podiums and predicted
+non-podiums. Four of six are correct.}
+\end{table}
+
+\noindent \textbf{The two failures are the informative rows.} Leclerc started Monaco 2022
+from pole and the model gave 0.945; he finished fourth after a pit-strategy error. The
+model has no strategy, safety-car or reliability features --- nothing it can see
+describes what actually went wrong, and this is the clearest illustration of the ceiling
+the problem has. Norris at Miami 2024 scored 0.785 against a 0.809 threshold and won the
+race; at the recomputed 0.7763 cut he would have been classified correctly. That is an
+honest cost of following Milestone 1's threshold, and it shows the threshold is a genuine
+operating decision rather than a detail.
+
+Explanation fidelity --- whether the features named in the written explanation match the
+top local SHAP contributions --- is the weakest metric in the whole system: 0.42 (Qwen),
+0.375 (GPT-OSS 20B and ALLaM), 0.167 (GPT-OSS 120B). Section~\ref{sec:limits} returns to
+this.
+
+\section{Error analysis by stage}
+
+Failures are grouped by the stage that caused them. Every item below is a defect that was
+found by running the system, not by reading the code, and each was fixed.
+
+\begin{longtable}{@{}p{0.11\textwidth} p{0.40\textwidth} p{0.42\textwidth}@{}}
+\caption{Error analysis. Note that two defects were found \emph{because} the language
+models behaved correctly --- the retrieval bug surfaced only when models refused to
+answer a question the graph had answered with the wrong data.}\\
+\toprule
+\textbf{Stage} & \textbf{Failure} & \textbf{Cause and fix}\\
+\midrule
+\endfirsthead
+\multicolumn{3}{@{}l}{\itshape \small continued from the previous page}\\
+\toprule
+\textbf{Stage} & \textbf{Failure} & \textbf{Cause and fix}\\
+\midrule
+\endhead
+\bottomrule
+\endlastfoot
+Entity & Almost every question filtered to one obscure driver, returning zero rows.
+& \code{drivers.csv} contains a 1960s driver named \textbf{Paddy Driver}, and the
+surname pass matched the word \emph{``driver''}. A stop-list existed but did not contain
+\code{driver}. Added, with \code{said}, \code{love}, \code{rose}, \code{ward},
+\code{marsh}; Hill, Moss and Taylor stay matchable as they are legitimate queries.\\
+\addlinespace
+Entity & ``Predict Verstappen'' refused as ambiguous.
+& Correct behaviour, not a bug: Jos and Max Verstappen both exist, and the brief requires
+asking rather than guessing. Demonstrations use Norris, as the brief's own example does.\\
+\addlinespace
+Query & ``Which drivers changed teams between 2020 and 2021?'' routed to the wrong
+template and returned nothing.
+& \code{\textbackslash b(chang|switch|mov)\textbackslash b} cannot match \emph{changed}:
+the trailing boundary requires a non-word character after the stem. Trailing boundary
+removed in three routers.\\
+\addlinespace
+Query & ``How many pole positions did Hamilton take in 2020?'' routed to grid-to-finish
+gains.
+& The gains router matched the token \code{positions}, which also occurs in \emph{pole
+positions}. Token removed and a \code{pole} guard added; now returns 10 poles.\\
+\addlinespace
+Query & \textbf{``How reliable was Williams between 2014 and 2021?'' returned the team's
+entire 1975--2024 history.}
+& The year filter sat under an \code{OPTIONAL MATCH}, where Cypher treats \code{WHERE} as
+part of the optional pattern rather than a row filter, so it never excluded a row. The
+parameters were correct throughout, which is why it was invisible. Rewritten as a plain
+\code{WHERE} with an \code{EXISTS} subquery; now returns 320 entries, matching Milestone
+2's own query~2 for the same team and window.\\
+\addlinespace
+Model misread & Two models answered ``the data does not cover 2014--2021'' and were scored
+as unfaithful.
+& They were right --- see the row above --- and the metric was wrong: repeating the years
+from the user's own question counted as introducing new numbers. Question numbers are now
+excluded. Qwen's faithfulness rose 0.84 $\rightarrow$ 0.96 from measuring correctly.\\
+\addlinespace
+Prediction & A blank manual form was pre-filled with a real driver's result.
+& With no driver selected every row matched and the code took ``the latest matching
+race'', seeding the form with Jack Doohan's 2024 Abu Dhabi row including his actual
+finish of 15. Now falls through to training-median defaults with neutral metadata.\\
+\addlinespace
+Halluci\-nation & ALLaM 2 7B invented figures (309, 364, 55, 87.09) for the Williams
+question.
+& Genuine hallucination, triggered by the retrieval bug above: asked for 2014--2021 and
+given 1975--2024, the smallest model fabricated plausible-looking numbers rather than
+reporting the mismatch. Fixing retrieval removed the trigger; ALLaM's low faithfulness
+(0.36) remains the reason it is not deployed.\\
+\end{longtable}
+
+\section{Before and after: improving the weakest metric}
+
+\textbf{Faithfulness was the weakest metric on the first run} (0.28--0.84 zero-shot). Two
+changes were applied and both numbers recorded:
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Zero-shot faithfulness} & Qwen 27B & GPT-OSS 120B & GPT-OSS 20B & ALLaM 7B\\
+\midrule
+First run                       & 0.84 & 0.48 & 0.40 & 0.28\\
+After the metric and retrieval fixes & \textbf{0.96} & \textbf{0.60} & \textbf{0.48} & \textbf{0.36}\\
+\bottomrule
+\end{tabular}
+\caption{Every model improved, because part of the problem was never the models.}
+\end{table}
+
+\noindent The honest reading is that \emph{measurement} accounted for much of the gain. A
+metric that penalises a model for echoing the years in the question was mis-scoring the
+single behaviour the system most wants --- an accurate refusal. The remaining gain came
+from fixing the retrieval bug that had been giving models the wrong rows to be faithful
+to. The intent-classification before-and-after in section~3 is reported the same way: the
+in-sample jump from 56\,\% to 100\,\% is disclosed as in-sample precisely because
+reporting it as an improvement would be the most flattering and least truthful number in
+this report.
+
+\section{Remaining limitations}
+\label{sec:limits}
+
+\paragraph{Intent classification is the weakest stage.} 43\,\% held-out accuracy is poor.
+The dominant failure is in-domain questions refused because no keyword pattern matched a
+paraphrase --- a structural limit of keyword matching, not a tuning problem. A
+supervised classifier trained on a few hundred labelled questions, rather than hand-written
+patterns or raw embedding similarity, is the real fix and is beyond this milestone.
+
+\paragraph{Explanation fidelity is low (0.17--0.42).} The written explanation often names
+features that are not among the top local SHAP contributions. The prompt supplies the
+contributions, so this is a prompt-adherence problem rather than a data problem, and
+constraining the model to name only supplied feature names --- or templating that part of
+the sentence entirely --- would likely fix it.
+
+\paragraph{Nothing models the race itself.} Safety cars, weather, tyre strategy and
+first-lap incidents decide a large share of real podiums and none is knowable before the
+start. The Leclerc case above is exactly this. Predicted probabilities should be read
+against that ceiling.
+
+\paragraph{The probabilities are not calibrated.} \code{class\_weight="balanced"} inflates
+them, which is why the threshold is 0.809 rather than 0.5. The ranking is usable; the
+numbers should not be read as true chances.
+
+\paragraph{Ambiguous surnames cost usability.} Asking the user to disambiguate every
+Verstappen, Schumacher and Hill is correct per the brief but makes common questions
+two-turn interactions. Ranking candidates by number of race entries and asking only when
+the top two are close would be a better trade.
+
+\paragraph{The evaluation sets are small.} 32 question-answering items and 30 held-out
+intent questions give noisy estimates; a single item is worth roughly 3 percentage points.
+Differences smaller than about 10 points in this report should not be treated as real.
+
+\section{Test sets and reproduction}
+
+\begin{itemize}
+  \item \textbf{50} labelled intent questions, 5 per intent across all 10 intents
+        (\code{evaluation/eval\_intents.py}), plus \textbf{30} strictly held-out questions
+        (\code{evaluation/heldout\_intents.py}).
+  \item \textbf{32} question-answering items spanning every intent, including ambiguous
+        names, follow-ups, out-of-scope questions and empty results
+        (\code{evaluation/eval\_llms.py}). Gold facts are whatever the correct template
+        returns at evaluation time, never hand-written numbers.
+  \item \textbf{6} driver-and-race explanation cases, including predicted podiums and
+        predicted non-podiums.
+  \item A qualitative rubric sheet (1--5 fluency, two raters, plus a causal-language
+        flag) is printed by \code{eval\_llms.py} for hand scoring.
+\end{itemize}
+
+\begin{keybox}{Reproducing every number in this report}
+\begin{enumerate}
+  \item \code{pip install -r requirements.txt}
+  \item Put \code{config.txt} (Neo4j URI, username, password) and \code{.env}
+        (\code{GROQ\_API\_KEY}) in the project root. Both are git-ignored.
+  \item \code{python train\_and\_save\_m1.py} --- serialises the Milestone 1 bundle.
+  \item \code{python -m evaluation.eval\_intents} and \code{python -m evaluation.eval\_llms}
+  \item \code{python report/make\_architecture.py} then \code{pdflatex report/report.tex}
+  \item \code{streamlit run app.py}
+\end{enumerate}
+\end{keybox}
+
+\end{document}

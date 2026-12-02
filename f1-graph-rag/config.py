@@ -55,34 +55,40 @@ def _read_neo4j_config() -> dict[str, str]:
 def load_settings() -> Settings:
     neo = _read_neo4j_config()
 
-    # Mix of families & sizes (free tier via Groq/OpenRouter or local Ollama)
+    # Four models over three families and four sizes, all on Groq's free tier.
+    # gpt-oss 120B vs 20B isolates SIZE within one family; gpt-oss-20b, Qwen 27B
+    # and ALLaM 7B compare FAMILIES at broadly similar scale.
+    _GROQ = ("groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY")
     models = {
-        "llama-3.3-70b-versatile": ModelConfig(
-            model_id="llama-3.3-70b-versatile",
-            display_name="Llama 3.3 70B (Groq)",
-            provider="groq",
-            base_url="https://api.groq.com/openai/v1",
-            api_key_env="GROQ_API_KEY",
+        "openai/gpt-oss-120b": ModelConfig(
+            model_id="openai/gpt-oss-120b",
+            display_name="GPT-OSS 120B (Groq)",
+            provider=_GROQ[0], base_url=_GROQ[1], api_key_env=_GROQ[2],
         ),
-        "llama-3.1-8b-instant": ModelConfig(
-            model_id="llama-3.1-8b-instant",
-            display_name="Llama 3.1 8B (Groq)",
-            provider="groq",
-            base_url="https://api.groq.com/openai/v1",
-            api_key_env="GROQ_API_KEY",
+        "openai/gpt-oss-20b": ModelConfig(
+            model_id="openai/gpt-oss-20b",
+            display_name="GPT-OSS 20B (Groq)",
+            provider=_GROQ[0], base_url=_GROQ[1], api_key_env=_GROQ[2],
         ),
-        "qwen/qwen3-32b": ModelConfig(
-            model_id="qwen/qwen3-32b",
-            display_name="Qwen 3 32B (Groq)",
-            provider="groq",
-            base_url="https://api.groq.com/openai/v1",
-            api_key_env="GROQ_API_KEY",
+        "qwen/qwen3.8-27b": ModelConfig(
+            model_id="qwen/qwen3.8-27b",
+            display_name="Qwen 3.8 27B (Groq)",
+            provider=_GROQ[0], base_url=_GROQ[1], api_key_env=_GROQ[2],
+        ),
+        "allam-2-7b": ModelConfig(
+            model_id="allam-2-7b",
+            display_name="ALLaM 2 7B (Groq)",
+            provider=_GROQ[0], base_url=_GROQ[1], api_key_env=_GROQ[2],
         ),
     }
 
-    data_dir = ROOT_DIR / "data"
-    if not (data_dir / "drivers.csv").exists():
-        data_dir = ROOT_DIR
+    # The Milestone 1 CSVs may sit beside this package or at the repository
+    # root (where Milestone 2 keeps them).  Use the first location that has them.
+    data_dir = ROOT_DIR
+    for candidate in (ROOT_DIR / "data", ROOT_DIR, ROOT_DIR.parent / "data", ROOT_DIR.parent):
+        if (candidate / "drivers.csv").exists():
+            data_dir = candidate
+            break
 
     return Settings(
         neo4j_uri=neo["URI"],
