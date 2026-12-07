@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Tuple
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from config import load_settings
 from src.graph.cypher_templates import fetch_strictly_prerace_context, select_and_run_template
@@ -28,7 +29,7 @@ from src.pipeline.mascot import (
     TRIO_CSS,
     clean_html,
     ensure_trio_assets,
-    render_mistral_computer_hero,
+    render_mistral_slider_hero_html,
     trio_html_widget,
 )
 from src.pipeline.session_manager import SessionCache
@@ -419,15 +420,14 @@ div[data-testid="stColumn"]:has(.trio-sticky-anchor) {
 }
 .trio-sticky-perch {
     width: 100%;
-    max-width: 124px;
-    border-bottom: 1px solid var(--ink);
+    max-width: 200px;
     display: flex;
     justify-content: center;
     padding-bottom: 0px;
 }
-div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] .trio-sticky-anchor) > div[data-testid="stColumn"]:nth-child(2) {
-    border-left: 1px solid var(--rule);
-    padding-left: 20px !important;
+div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] .trio-sticky-anchor) > div[data-testid="stColumn"]:nth-child(1) {
+    border-right: 1px solid var(--rule);
+    padding-right: 22px !important;
 }
 
 /* Mistral-style landing page hero styles */
@@ -527,19 +527,20 @@ def _aperture_logo_markup() -> str:
 
 
 PIXEL_F1_SPRITE_SVG = clean_html("""
-<svg width="88" height="24" viewBox="0 0 44 12" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg" aria-label="F1 pixel telemetry sprite">
-<rect x="2"  y="2" width="2" height="3" fill="#181818"/>
-<rect x="4"  y="4" width="6" height="2" fill="#181818"/>
-<rect x="10" y="3" width="6" height="3" fill="#181818"/>
+<svg width="96" height="26" viewBox="0 0 44 12" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg" aria-label="Red F1 pixel telemetry sprite">
+<rect x="2"  y="2" width="2" height="3" fill="#B04A3A"/>
+<rect x="4"  y="4" width="6" height="2" fill="#C43C2E"/>
+<rect x="10" y="3" width="6" height="3" fill="#C43C2E"/>
 <rect x="14" y="2" width="3" height="2" fill="#5E7291"/>
-<rect x="16" y="4" width="11" height="2" fill="#181818"/>
-<rect x="27" y="5" width="4" height="1" fill="#181818"/>
-<rect x="29" y="6" width="3" height="2" fill="#181818"/>
+<rect x="16" y="4" width="11" height="2" fill="#C43C2E"/>
+<rect x="27" y="5" width="4" height="1" fill="#C43C2E"/>
+<rect x="29" y="6" width="3" height="2" fill="#B04A3A"/>
+<rect x="10" y="4" width="4" height="1" fill="#F7F7F5"/>
 <rect x="5"  y="6" width="4" height="4" fill="#181818"/>
 <rect x="6"  y="7" width="2" height="2" fill="#F7F7F5"/>
 <rect x="23" y="6" width="4" height="4" fill="#181818"/>
 <rect x="24" y="7" width="2" height="2" fill="#F7F7F5"/>
-<rect class="px-sig-1" x="35" y="7" width="2" height="3" fill="#181818"/>
+<rect class="px-sig-1" x="35" y="7" width="2" height="3" fill="#C43C2E"/>
 <rect class="px-sig-2" x="38" y="5" width="2" height="5" fill="#5E7291"/>
 <rect class="px-sig-3" x="41" y="3" width="2" height="7" fill="#181818"/>
 </svg>
@@ -694,43 +695,81 @@ if "pred_llm_text" not in st.session_state:
     st.session_state.pred_llm_text = None
 if "pred_llm_error" not in st.session_state:
     st.session_state.pred_llm_error = None
+if "trio_just_replied" not in st.session_state:
+    st.session_state.trio_just_replied = False
 
 cache: SessionCache = st.session_state.session_cache
 
-# ---------------------------------------------------------------------------
-# Clean Editorial Top Header Bar + Perched Trio + 4px Pixel Checkered Rule
-# ---------------------------------------------------------------------------
-_last_msg = st.session_state.chat_history[-1] if st.session_state.chat_history else None
-if st.session_state.active_view == "Podium Prediction":
-    _header_pip = "apple"
-elif _last_msg and _last_msg.get("type") == "out_of_scope":
-    _header_pip = "question"
-else:
-    _header_pip = None
 
-_header_right_html = (
-    trio_html_widget(
-        trio_assets["idle"],
-        height_px=68,
-        pip=_header_pip,
-        night_auto=True,
-        show_tooltip=False,
+def _render_trio_rail(
+    slot: Any,
+    *,
+    generating: bool = False,
+    talk_briefly: bool = False,
+    blush_question: bool = False,
+    pip: str | None = None,
+    height_px: int = 168,
+) -> None:
+    """Render the single sticky Trio companion on the right side (idle + random hello, brief talk, blush '?', or RPG '...')."""
+    idle_path = trio_assets.get("idle") or trio_assets.get("clean")
+    talk_path = trio_assets.get("talk") or idle_path
+    blush_path = trio_assets.get("blush") or idle_path
+    if idle_path is None:
+        return
+    if generating and talk_path is not None:
+        markup = trio_html_widget(
+            talk_path,
+            height_px=height_px,
+            pip=pip,
+            night_auto=True,
+            show_tooltip=False,
+            rpg_thinking=True,
+        )
+    elif blush_question and blush_path is not None:
+        markup = trio_html_widget(
+            blush_path,
+            height_px=height_px,
+            pip=pip,
+            night_auto=True,
+            show_tooltip=False,
+            rpg_question=True,
+        )
+    else:
+        markup = trio_html_widget(
+            idle_path,
+            height_px=height_px,
+            pip=pip,
+            night_auto=True,
+            show_tooltip=False,
+            talk_briefly_path=talk_path if talk_briefly else None,
+            rpg_thinking=False,
+            random_greeting=True,
+        )
+    slot.markdown(
+        clean_html(f"""
+<div class="trio-sticky-anchor">
+<div class="trio-sticky-perch">{markup}</div>
+</div>
+"""),
+        unsafe_allow_html=True,
     )
-    if trio_assets.get("idle")
-    else PIXEL_F1_SPRITE_SVG
-)
 
+
+# ---------------------------------------------------------------------------
+# Clean Editorial Top Header Bar + Pixel F1 Sprite + 4px Pixel Checkered Rule
+# (No Trio here so there is ALWAYS only one Trio on screen at a time)
+# ---------------------------------------------------------------------------
 st.markdown(
     clean_html(f"""
-<div class="ed-masthead" style="padding-bottom: 0px;">
-<div class="ed-masthead-left" style="padding-bottom: 12px;">
+<div class="ed-masthead" style="padding-bottom: 12px;">
+<div class="ed-masthead-left">
 {_aperture_logo_markup()}
 <div>
 <div class="ed-h1">Aperture F1 Telemetry.</div>
 <div class="ed-subtitle">Neo4j KG 1950–2024 · Saved M1 Classifier τ=0.809 · Grounded LLM</div>
 </div>
 </div>
-<div style="display:flex; align-items:flex-end; padding-right:6px;">{_header_right_html}</div>
+<div style="display:flex; align-items:center; padding-right:6px;">{PIXEL_F1_SPRITE_SVG}</div>
 </div>
 <div class="ed-checkered-rule"></div>
 """),
@@ -964,50 +1003,71 @@ def run_kg_turn(user_msg: str, intent: str, active_entities: dict) -> dict:
 # VIEW 1: GROUNDED GRAPH-RAG CHAT VIEW
 # ===========================================================================
 if st.session_state.active_view == "Chat Assistant":
+    just_replied = bool(st.session_state.trio_just_replied)
+    st.session_state.trio_just_replied = False
+
+    hero_slot = None
+    live_first_turn_slot = None
+    live_user_slot = None
+    trio_rail_slot = None
+
     if not st.session_state.chat_history:
-        # Mistral-inspired pixel-grid computer scene top panel featuring large Trio
-        if trio_assets.get("idle"):
+        # Landing state: Mistral-style interactive Morning City <-> Night City wipe slider with ONE big Trio
+        hero_slot = st.empty()
+        with hero_slot.container():
+            if trio_assets.get("idle"):
+                components.html(
+                    render_mistral_slider_hero_html(
+                        APP_DIR / "assets",
+                        kicker="MEET TRIO · APERTURE F1 NEO4J GRAPH-RAG CO-PILOT",
+                        headline_line1="Built for Grounded F1.",
+                        headline_line2="Ask Trio anything.",
+                    ),
+                    height=402,
+                    scrolling=False,
+                )
             st.markdown(
-                render_mistral_computer_hero(
-                    trio_assets["idle"],
-                    kicker="MEET TRIO · APERTURE F1 NEO4J GRAPH-RAG CO-PILOT",
-                    headline_line1="Built for Grounded F1.",
-                    headline_line2="Ask Trio anything.",
-                    night_auto=True,
-                ),
-                unsafe_allow_html=True,
-            )
-        st.markdown(
-            clean_html("""
-<div class="ed-hero-sub" style="text-align:center; margin: 10px auto 16px auto; max-width: 720px;">
-Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–2024) or the saved Milestone 1 podium model (τ = 0.809).
+                clean_html("""
+<div class="ed-hero-sub" style="text-align:center; margin: 8px auto 16px auto; max-width: 720px;">
+Drag the divider across Morning City &amp; Night City. Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–2024) or the saved Milestone 1 podium model (τ = 0.809).
 </div>
 """),
-            unsafe_allow_html=True,
-        )
-        hcols = st.columns(len(HERO_STARTER_PROMPTS))
-        for col, (short_lbl, full_q) in zip(hcols, HERO_STARTER_PROMPTS):
-            with col:
-                if st.button(short_lbl, width="stretch", key=f"hero_{short_lbl}"):
-                    st.session_state.queued_chat_input = full_q
-                    st.rerun()
-        st.markdown("<div class='ed-hairline'></div>", unsafe_allow_html=True)
+                unsafe_allow_html=True,
+            )
+            hcols = st.columns(len(HERO_STARTER_PROMPTS))
+            for col, (short_lbl, full_q) in zip(hcols, HERO_STARTER_PROMPTS):
+                with col:
+                    if st.button(short_lbl, width="stretch", key=f"hero_{short_lbl}"):
+                        st.session_state.queued_chat_input = full_q
+                        st.rerun()
+            st.markdown("<div class='ed-hairline'></div>", unsafe_allow_html=True)
+        live_first_turn_slot = st.empty()
     else:
         st.markdown("<span class='ed-label'>VIEW 01 · SYMBOLIC GRAPH-RAG</span>", unsafe_allow_html=True)
         st.markdown("<div class='ed-h2'>Ask Trio anything about Formula 1.</div>", unsafe_allow_html=True)
         st.markdown("<div class='ed-hairline'></div>", unsafe_allow_html=True)
 
-    # Identify latest assistant turn so Trio animates with talking beak on the newest reply
-    last_assistant_idx = -1
-    for i, m in enumerate(st.session_state.chat_history):
-        if m.get("role") == "assistant":
-            last_assistant_idx = i
+        # Single right-side sticky Trio column alongside the full conversation thread
+        chat_col, trio_rail_col = st.columns([7.1, 1.9], gap="medium")
 
-    # Render conversational thread: User on the left, big sticky animated Trio on the left of each response on the right
-    for msg_idx, msg in enumerate(st.session_state.chat_history):
-        if msg["role"] == "user":
-            st.markdown(
-                clean_html(f"""
+        with trio_rail_col:
+            last_msg = st.session_state.chat_history[-1]
+            is_q_blush = last_msg.get("type") in ("out_of_scope", "clarification")
+            trio_rail_slot = st.empty()
+            _render_trio_rail(
+                trio_rail_slot,
+                generating=False,
+                talk_briefly=just_replied and not is_q_blush,
+                blush_question=is_q_blush,
+                pip=None,
+                height_px=168,
+            )
+
+        with chat_col:
+            for msg in st.session_state.chat_history:
+                if msg["role"] == "user":
+                    st.markdown(
+                        clean_html(f"""
 <div class="ed-user-row">
 <div class="ed-user-bubble">
 <div class="ed-user-kicker">YOU</div>
@@ -1015,87 +1075,90 @@ Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–20
 </div>
 </div>
 """),
-                unsafe_allow_html=True,
-            )
-            continue
+                        unsafe_allow_html=True,
+                    )
+                    continue
 
-        # Assistant response: sticky animated Trio on the left side, full response on the right side
-        trio_asset = (
-            trio_assets["talk"]
-            if (msg_idx == last_assistant_idx and trio_assets.get("talk"))
-            else (trio_assets.get("idle") or trio_assets.get("clean"))
-        )
-        reply_pip = "question" if msg.get("type") == "out_of_scope" else None
+                if msg["type"] == "clarification":
+                    st.markdown("<div class='ed-trio-meta'>CLARIFICATION</div>", unsafe_allow_html=True)
+                    st.warning(msg["content"])
+                elif msg["type"] == "out_of_scope":
+                    # Section 5.4: Out-of-domain refusal with NO retrieval trace
+                    st.markdown("<div class='ed-trio-meta'>OUT OF SCOPE</div>", unsafe_allow_html=True)
+                    st.info(msg["content"])
+                elif msg["type"] == "in_domain":
+                    intent_label = str(msg["intent"]).replace("_", " ").upper()
+                    st.markdown(
+                        f"<div class='ed-trio-meta'>RESPONSE · {html.escape(intent_label)}</div>",
+                        unsafe_allow_html=True,
+                    )
+                    col_a, col_b = st.columns(2, gap="large")
+                    turn_q = msg.get("question", "")
+                    turn_mode = msg.get("prompt_style", prompt_style)
+                    with col_a:
+                        st.markdown(
+                            f"<div class='ed-model-col-a'>"
+                            f"<div class='ed-model-head'>MODEL A · {html.escape(msg['resp_a'].model_id)}</div>",
+                            unsafe_allow_html=True,
+                        )
+                        if msg["resp_a"].error_banner:
+                            st.error(msg["resp_a"].error_banner)
+                        st.write(msg["resp_a"].answer)
+                        _render_model_telemetry(msg["resp_a"], msg["trace"].rows, turn_q, turn_mode)
+                        st.markdown("</div>", unsafe_allow_html=True)
+                    with col_b:
+                        st.markdown(
+                            f"<div class='ed-model-head'>MODEL B · {html.escape(msg['resp_b'].model_id)}</div>",
+                            unsafe_allow_html=True,
+                        )
+                        if msg["resp_b"].error_banner:
+                            st.error(msg["resp_b"].error_banner)
+                        st.write(msg["resp_b"].answer)
+                        _render_model_telemetry(msg["resp_b"], msg["trace"].rows, turn_q, turn_mode)
 
-        trio_col, reply_col = st.columns([1.25, 7.75], gap="medium")
-        with trio_col:
-            if trio_asset is not None:
-                trio_markup = trio_html_widget(
-                    trio_asset,
-                    height_px=108,
-                    pip=reply_pip,
-                    night_auto=True,
-                    show_tooltip=False,
-                )
-                st.markdown(
-                    clean_html(f"""
-<div class="trio-sticky-anchor">
-<div class="trio-sticky-perch">{trio_markup}</div>
+                    _render_agreement_strip(msg["resp_a"], msg["resp_b"], msg["trace"].rows, turn_q)
+
+                    render_retrieval_trace(
+                        msg["trace"],
+                        msg["intent"],
+                        msg["entities"],
+                        model_a_id=msg["resp_a"].model_id,
+                        model_b_id=msg["resp_b"].model_id,
+                        llm_skipped=msg.get("llm_skipped", False),
+                    )
+
+                st.markdown("<div class='ed-turn-sep'></div>", unsafe_allow_html=True)
+
+            live_user_slot = st.empty()
+
+    def _show_live_generating_state(prompt_text: str) -> None:
+        """Display the user prompt + single right-side Trio talking with RPG bouncing '...' bubble."""
+        user_bubble_html = clean_html(f"""
+<div class="ed-user-row">
+<div class="ed-user-bubble">
+<div class="ed-user-kicker">YOU</div>
+<div class="ed-user-text">{html.escape(prompt_text)}</div>
 </div>
-"""),
-                    unsafe_allow_html=True,
-                )
-
-        with reply_col:
-            if msg["type"] == "clarification":
-                st.markdown("<div class='ed-trio-meta'>CLARIFICATION</div>", unsafe_allow_html=True)
-                st.warning(msg["content"])
-            elif msg["type"] == "out_of_scope":
-                # Section 5.4: Out-of-domain refusal with NO retrieval trace
-                st.markdown("<div class='ed-trio-meta'>OUT OF SCOPE</div>", unsafe_allow_html=True)
-                st.info(msg["content"])
-            elif msg["type"] == "in_domain":
-                intent_label = str(msg["intent"]).replace("_", " ").upper()
-                st.markdown(
-                    f"<div class='ed-trio-meta'>RESPONSE · {html.escape(intent_label)}</div>",
-                    unsafe_allow_html=True,
-                )
-                col_a, col_b = st.columns(2, gap="large")
-                turn_q = msg.get("question", "")
-                turn_mode = msg.get("prompt_style", prompt_style)
-                with col_a:
-                    st.markdown(
-                        f"<div class='ed-model-col-a'>"
-                        f"<div class='ed-model-head'>MODEL A · {html.escape(msg['resp_a'].model_id)}</div>",
-                        unsafe_allow_html=True,
-                    )
-                    if msg["resp_a"].error_banner:
-                        st.error(msg["resp_a"].error_banner)
-                    st.write(msg["resp_a"].answer)
-                    _render_model_telemetry(msg["resp_a"], msg["trace"].rows, turn_q, turn_mode)
-                    st.markdown("</div>", unsafe_allow_html=True)
-                with col_b:
-                    st.markdown(
-                        f"<div class='ed-model-head'>MODEL B · {html.escape(msg['resp_b'].model_id)}</div>",
-                        unsafe_allow_html=True,
-                    )
-                    if msg["resp_b"].error_banner:
-                        st.error(msg["resp_b"].error_banner)
-                    st.write(msg["resp_b"].answer)
-                    _render_model_telemetry(msg["resp_b"], msg["trace"].rows, turn_q, turn_mode)
-
-                _render_agreement_strip(msg["resp_a"], msg["resp_b"], msg["trace"].rows, turn_q)
-
-                render_retrieval_trace(
-                    msg["trace"],
-                    msg["intent"],
-                    msg["entities"],
-                    model_a_id=msg["resp_a"].model_id,
-                    model_b_id=msg["resp_b"].model_id,
-                    llm_skipped=msg.get("llm_skipped", False),
-                )
-
-        st.markdown("<div class='ed-turn-sep'></div>", unsafe_allow_html=True)
+</div>
+""")
+        if trio_rail_slot is not None:
+            if live_user_slot is not None:
+                live_user_slot.markdown(user_bubble_html, unsafe_allow_html=True)
+            _render_trio_rail(trio_rail_slot, generating=True, height_px=168)
+        else:
+            # First turn: clear landing hero first so there is STILL only ONE Trio on screen!
+            if hero_slot is not None:
+                hero_slot.empty()
+            if live_first_turn_slot is not None:
+                with live_first_turn_slot.container():
+                    st.markdown("<span class='ed-label'>VIEW 01 · SYMBOLIC GRAPH-RAG</span>", unsafe_allow_html=True)
+                    st.markdown("<div class='ed-h2'>Ask Trio anything about Formula 1.</div>", unsafe_allow_html=True)
+                    st.markdown("<div class='ed-hairline'></div>", unsafe_allow_html=True)
+                    gen_left, gen_right = st.columns([7.1, 1.9], gap="medium")
+                    with gen_left:
+                        st.markdown(user_bubble_html, unsafe_allow_html=True)
+                    with gen_right:
+                        _render_trio_rail(st.empty(), generating=True, height_px=168)
 
     typed_input = st.chat_input("Ask about F1 drivers, teams, circuits, pit stops, or 'Predict Norris at the 2024 Miami Grand Prix'...")
     queued_input = st.session_state.queued_chat_input
@@ -1116,16 +1179,20 @@ Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–20
                 )
                 clarify_msg = f"Multiple matches found for **{next_slot}**: {next_names}. Which specific one did you mean?"
                 st.session_state.chat_history.append({"role": "assistant", "type": "clarification", "content": clarify_msg})
+                st.session_state.trio_just_replied = True
                 st.rerun()
             missing_prompt = cache.check_missing_entities(resolved["intent"], resolved["entities"])
             if missing_prompt:
                 st.session_state.chat_history.append({"role": "assistant", "type": "clarification", "content": missing_prompt})
+                st.session_state.trio_just_replied = True
                 st.rerun()
             if resolved["intent"] == "podium_prediction":
                 _prefill_prediction_view(resolved["entities"], resolved.get("pre_race_overrides"))
                 st.rerun()
+            _show_live_generating_state(user_input)
             turn_record = run_kg_turn(resolved["question"], resolved["intent"], resolved["entities"])
             st.session_state.chat_history.append(turn_record)
+            st.session_state.trio_just_replied = True
             st.rerun()
 
         # Step B: Entity Extraction + Intent Classification
@@ -1141,6 +1208,7 @@ Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–20
                 "head-to-head results, qualifying, pit stops, or a podium prediction)?"
             )
             st.session_state.chat_history.append({"role": "assistant", "type": "clarification", "content": clarify_msg})
+            st.session_state.trio_just_replied = True
             st.rerun()
 
         # Step D: Out-of-scope refusal (cache preserved, NO retrieval trace)
@@ -1166,6 +1234,7 @@ Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–20
                 },
             )
             st.session_state.chat_history.append({"role": "assistant", "type": "out_of_scope", "content": refusal})
+            st.session_state.trio_just_replied = True
             st.rerun()
 
         # Step E: Ambiguous surname / circuit -> ask user instead of guessing
@@ -1182,6 +1251,7 @@ Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–20
             )
             clarify_msg = f"Multiple matches found for **{slot}**: {names}. Which specific one did you mean?"
             st.session_state.chat_history.append({"role": "assistant", "type": "clarification", "content": clarify_msg})
+            st.session_state.trio_just_replied = True
             st.rerun()
 
         # Step F: Merge entities with session cache
@@ -1196,6 +1266,7 @@ Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–20
         missing_prompt = cache.check_missing_entities(intent_res.intent, active_entities)
         if missing_prompt:
             st.session_state.chat_history.append({"role": "assistant", "type": "clarification", "content": missing_prompt})
+            st.session_state.trio_just_replied = True
             st.rerun()
 
         # Step H: Route podium_prediction intent -> pre-fill Prediction View and switch!
@@ -1204,8 +1275,10 @@ Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–20
             st.rerun()
 
         # Step I: Execute parameterised Cypher + generate side-by-side LLM answers
+        _show_live_generating_state(user_input)
         turn_record = run_kg_turn(user_input, intent_res.intent, active_entities)
         st.session_state.chat_history.append(turn_record)
+        st.session_state.trio_just_replied = True
         st.rerun()
 
 
@@ -1216,63 +1289,76 @@ else:
     st.markdown("<span class='ed-label'>VIEW 02 · MILESTONE 1 STATISTICAL MODEL & LIVE XAI</span>", unsafe_allow_html=True)
     st.markdown("<div class='ed-h2'>Podium prediction explainer.</div>", unsafe_allow_html=True)
 
-    # Quick Test Preset Selector
-    pcol1, pcol2 = st.columns([3, 1])
-    with pcol1:
-        preset_choice = st.selectbox("Quick Test Presets", list(PREDICTION_PRESETS.keys()), index=0)
-    with pcol2:
-        st.markdown("<div style='height: 1.75rem;'></div>", unsafe_allow_html=True)
-        if st.button("Load preset", width="stretch"):
-            preset_spec = PREDICTION_PRESETS[preset_choice]
-            if preset_spec is None:
-                vals, defaulted, meta = predictor.lookup_driver_race(driver_id=None)
-            else:
-                drv_name, gp_name, yr = preset_spec
-                ext_p = extractor.extract(f"{drv_name} {gp_name} {yr}")
-                drv_p = ext_p.entities.get("driver", {})
-                vals, defaulted, meta = predictor.lookup_driver_race(
-                    driver_id=drv_p.get("driverId"),
-                    race_name=gp_name,
-                    season=yr,
+    # Single sticky right-side Trio rail for the entire Prediction View
+    v2_main_col, v2_trio_col = st.columns([7.2, 1.8], gap="medium")
+    with v2_trio_col:
+        v2_trio_slot = st.empty()
+        _render_trio_rail(
+            v2_trio_slot,
+            generating=False,
+            talk_briefly=False,
+            pip="apple",
+            height_px=160,
+        )
+
+    with v2_main_col:
+        # Quick Test Preset Selector
+        pcol1, pcol2 = st.columns([3, 1])
+        with pcol1:
+            preset_choice = st.selectbox("Quick Test Presets", list(PREDICTION_PRESETS.keys()), index=0)
+        with pcol2:
+            st.markdown("<div style='height: 1.75rem;'></div>", unsafe_allow_html=True)
+            if st.button("Load preset", width="stretch"):
+                preset_spec = PREDICTION_PRESETS[preset_choice]
+                if preset_spec is None:
+                    vals, defaulted, meta = predictor.lookup_driver_race(driver_id=None)
+                else:
+                    drv_name, gp_name, yr = preset_spec
+                    ext_p = extractor.extract(f"{drv_name} {gp_name} {yr}")
+                    drv_p = ext_p.entities.get("driver", {})
+                    vals, defaulted, meta = predictor.lookup_driver_race(
+                        driver_id=drv_p.get("driverId"),
+                        race_name=gp_name,
+                        season=yr,
+                    )
+                st.session_state.pred_form_values = vals
+                st.session_state.pred_defaulted = defaulted
+                st.session_state.pred_meta = meta
+                st.session_state.pred_form_version += 1
+                st.session_state.pred_output = None
+                st.session_state.pred_prev_prob = None
+                st.session_state.pred_prerace_facts = {}
+                st.session_state.pred_llm_text = None
+                st.session_state.pred_llm_error = None
+                st.rerun()
+
+        meta = st.session_state.pred_meta
+        defaulted_fields: set[str] = st.session_state.pred_defaulted
+        current_vals: dict = st.session_state.pred_form_values
+
+        st.markdown(
+            f"<div class='ed-ledger'>"
+            f"<span>TARGET <strong>{html.escape(str(meta.get('driver_name', 'Driver')))}</strong></span>"
+            f"<span>ENTRY <strong>{html.escape(str(meta.get('race_label', 'Custom Pre-Race Input')))}</strong></span>"
+            f"<span><span class='px-dot px-dot-gray'></span>DEFAULTED FIELDS SHOWN IN GRAY (#E6E6E2) · EDITABLE</span>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+        # Section 4.a.1 compliance: visibly gray defaulted inputs (#E6E6E2 fill, 1px dashed #5C5C5C border, #5C5C5C text)
+        aria_css_rules = []
+        for fname in defaulted_fields:
+            if fname in FEATURE_SPECS:
+                sp = FEATURE_SPECS[fname]
+                lbl_str = f"{sp.label} [{sp.min_val:g}..{sp.max_val:g}]".replace('"', '\\"')
+                aria_css_rules.append(
+                    f'.stTextInput input[aria-label="{lbl_str}"] '
+                    f'{{ background-color: #E6E6E2 !important; color: #5C5C5C !important; border: 1px dashed #5C5C5C !important; }}'
                 )
-            st.session_state.pred_form_values = vals
-            st.session_state.pred_defaulted = defaulted
-            st.session_state.pred_meta = meta
-            st.session_state.pred_form_version += 1
-            st.session_state.pred_output = None
-            st.session_state.pred_prev_prob = None
-            st.session_state.pred_prerace_facts = {}
-            st.session_state.pred_llm_text = None
-            st.session_state.pred_llm_error = None
-            st.rerun()
+        aria_css_block = "\n        ".join(aria_css_rules)
 
-    meta = st.session_state.pred_meta
-    defaulted_fields: set[str] = st.session_state.pred_defaulted
-    current_vals: dict = st.session_state.pred_form_values
-
-    st.markdown(
-        f"<div class='ed-ledger'>"
-        f"<span>TARGET <strong>{html.escape(str(meta.get('driver_name', 'Driver')))}</strong></span>"
-        f"<span>ENTRY <strong>{html.escape(str(meta.get('race_label', 'Custom Pre-Race Input')))}</strong></span>"
-        f"<span><span class='px-dot px-dot-gray'></span>DEFAULTED FIELDS SHOWN IN GRAY (#E6E6E2) · EDITABLE</span>"
-        f"</div>",
-        unsafe_allow_html=True,
-    )
-
-    # Section 4.a.1 compliance: visibly gray defaulted inputs (#E6E6E2 fill, 1px dashed #5C5C5C border, #5C5C5C text)
-    aria_css_rules = []
-    for fname in defaulted_fields:
-        if fname in FEATURE_SPECS:
-            sp = FEATURE_SPECS[fname]
-            lbl_str = f"{sp.label} [{sp.min_val:g}..{sp.max_val:g}]".replace('"', '\\"')
-            aria_css_rules.append(
-                f'.stTextInput input[aria-label="{lbl_str}"] '
-                f'{{ background-color: #E6E6E2 !important; color: #5C5C5C !important; border: 1px dashed #5C5C5C !important; }}'
-            )
-    aria_css_block = "\n        ".join(aria_css_rules)
-
-    st.markdown(
-        clean_html(f"""
+        st.markdown(
+            clean_html(f"""
 <style>
 div[data-testid="stElementContainer"]:has(.defaulted-tag) + div[data-testid="stElementContainer"] input,
 div[data-testid="stElementContainer"]:has(.defaulted-tag) + div[data-testid="stElementContainer"] div[data-baseweb="select"] > div,
@@ -1285,207 +1371,189 @@ div.element-container:has(.defaulted-tag) + div.element-container div[data-basew
 {aria_css_block}
 </style>
 """),
-        unsafe_allow_html=True,
-    )
-
-    with st.form("podium_prediction_form", border=False):
-        raw_form_inputs: dict[str, str] = {}
-        supplied_map = meta.get("supplied_source", {})
-        for group_name, group_cols in FEATURE_GROUPS.items():
-            st.markdown(f"<div class='ed-section-head'>{group_name.upper()} FEATURES</div>", unsafe_allow_html=True)
-            cols = st.columns(3)
-            for idx, fname in enumerate(group_cols):
-                spec = FEATURE_SPECS[fname]
-                with cols[idx % 3]:
-                    is_def = fname in defaulted_fields
-                    if is_def:
-                        st.markdown(
-                            f"<span class='defaulted-tag'>DEFAULT · {html.escape(spec.unit)}</span>",
-                            unsafe_allow_html=True,
-                        )
-                    else:
-                        src_tag = "CHAT" if supplied_map.get(fname) == "from_chat" else "RESOLVED"
-                        st.markdown(
-                            f"<span class='supplied-tag'>{src_tag} · {html.escape(spec.unit)}</span>",
-                            unsafe_allow_html=True,
-                        )
-
-                    init_val = current_vals.get(fname, "")
-                    widget_label = f"{spec.label} [{spec.min_val:g}..{spec.max_val:g}]"
-                    widget_key = f"inp_{st.session_state.pred_form_version}_{fname}"
-
-                    if spec.dtype == "bool":
-                        bool_options = ["0 (No)", "1 (Yes)"]
-                        try:
-                            bool_idx = 1 if init_val not in ("", None) and float(init_val) == 1.0 else 0
-                        except (TypeError, ValueError):
-                            bool_idx = 0
-                        sel = st.selectbox(
-                            label=widget_label,
-                            options=bool_options,
-                            index=bool_idx,
-                            help=spec.help_text,
-                            key=widget_key,
-                        )
-                        raw_form_inputs[fname] = "1" if sel.startswith("1") else "0"
-                    else:
-                        # Unclamped text_input so TAs can test missing / out-of-range refusals
-                        raw_form_inputs[fname] = st.text_input(
-                            label=widget_label,
-                            value="" if init_val is None else str(init_val),
-                            help=spec.help_text,
-                            key=widget_key,
-                        )
-
-        st.markdown("<div class='ed-hairline'></div>", unsafe_allow_html=True)
-        submitted = st.form_submit_button("Predict podium & explain", type="primary", width="stretch")
-
-    if submitted:
-        cleaned_features, validation_errors = validate_manual_features(raw_form_inputs)
-        if validation_errors:
-            # Section 4.a.2: Refuse missing/out-of-range inputs clearly and return NO probability
-            st.session_state.pred_output = None
-            st.session_state.pred_llm_text = None
-            st.session_state.pred_llm_error = None
-            st.error("**Input Validation Failed — No probability returned:**\n\n" + "\n".join(f"- {e}" for e in validation_errors))
-        else:
-            assert cleaned_features is not None
-            prior_out = st.session_state.pred_output
-            st.session_state.pred_prev_prob = prior_out.probability if prior_out is not None else None
-
-            st.session_state.pred_form_values = cleaned_features
-            st.session_state.pred_defaulted = set()
-
-            pred_out = predictor.predict_and_explain(cleaned_features)
-            st.session_state.pred_output = pred_out
-
-            # Retrieve strictly pre-race KG facts (r.date < race_date_iso) using pred_meta["driverId"]
-            prerace_facts: Dict[str, Any] = {}
-            pred_driver_id = meta.get("driverId")
-            if pred_driver_id is not None and meta.get("race_date_iso"):
-                try:
-                    prerace_facts = fetch_strictly_prerace_context(
-                        neo,
-                        driver_id=int(pred_driver_id),
-                        constructor_id=meta.get("constructorId"),
-                        circuit_id=meta.get("circuitId"),
-                        race_date_iso=meta["race_date_iso"],
-                    )
-                except Exception:
-                    prerace_facts = {}
-            st.session_state.pred_prerace_facts = prerace_facts
-
-            exp_messages = build_prediction_explainer_prompt(
-                driver_name=meta.get("driver_name", "Driver"),
-                race_label=meta.get("race_label", "Race"),
-                probability=pred_out.probability,
-                threshold=pred_out.threshold,
-                predicted_podium=pred_out.predicted_podium,
-                feature_values=pred_out.feature_values,
-                top_positive_shap=pred_out.top_positive_shap,
-                top_negative_shap=pred_out.top_negative_shap,
-                global_shap_summary=pred_out.global_shap_summary,
-                prerace_kg_facts=prerace_facts,
-            )
-            pred_fallback_rows = build_prediction_fallback_rows(
-                driver_name=meta.get("driver_name", "Driver"),
-                race_label=meta.get("race_label", "Race"),
-                probability=pred_out.probability,
-                threshold=pred_out.threshold,
-                predicted_podium=pred_out.predicted_podium,
-                top_positive_shap=pred_out.top_positive_shap,
-                top_negative_shap=pred_out.top_negative_shap,
-                prerace_kg_facts=prerace_facts,
-            )
-            llm_exp = llm.generate(
-                settings.models[model_a_id],
-                exp_messages,
-                fallback_rows=pred_fallback_rows,
-                scope_note=PREDICTION_FALLBACK_SCOPE_NOTE,
-                max_tokens=900,
-            )
-            st.session_state.pred_llm_text = llm_exp.answer
-            st.session_state.pred_llm_error = llm_exp.error_banner
-
-            log_turn(
-                settings.log_path,
-                {
-                    "view": "prediction",
-                    "driver": meta.get("driver_name"),
-                    "race": meta.get("race_label"),
-                    "features": pred_out.feature_values,
-                    "probability": pred_out.probability,
-                    "threshold": pred_out.threshold,
-                    "predicted_podium": pred_out.predicted_podium,
-                    "top_positive_shap": pred_out.top_positive_shap,
-                    "top_negative_shap": pred_out.top_negative_shap,
-                    "prompt": exp_messages,
-                    "answer": llm_exp.answer,
-                    "model": llm_exp.model_id,
-                    "latency_ms": llm_exp.latency_ms,
-                    "input_tokens": llm_exp.input_tokens,
-                    "output_tokens": llm_exp.output_tokens,
-                },
-            )
-
-    # Display Prediction Metrics + Dual XAI Tabs + Consensus Ledger + Pre-Race Leakage Audit
-    if st.session_state.pred_output is not None:
-        out = st.session_state.pred_output
-        prev_prob = st.session_state.pred_prev_prob
-        st.markdown("<div class='ed-hairline'></div>", unsafe_allow_html=True)
-        m1, m2, m3 = st.columns(3)
-        if prev_prob is not None:
-            delta_pp = (out.probability - prev_prob) * 100.0
-            delta_str = f"Δ {delta_pp:+.1f} pp vs prior (τ = {out.threshold:.1%})"
-        else:
-            delta_str = f"Milestone 1 τ = {out.threshold:.1%}"
-        m1.metric("Podium probability score", f"{out.probability:.1%}", delta_str)
-        m2.metric("Predicted class", "PODIUM (TOP 3)" if out.predicted_podium else "OUTSIDE TOP 3")
-        actual_pos = meta.get("actual_finish")
-        m3.metric(
-            "Actual finish (historical)",
-            f"P{actual_pos} ({meta.get('actual_status')})" if actual_pos is not None else "Unknown / Future",
-        )
-
-        # Cross-Method XAI Consensus Inline Ledger (SHAP ∩ LIME)
-        consensus = out.xai_consensus or compute_xai_consensus(
-            out.top_positive_shap, out.top_negative_shap, out.lime_contributions, k=3
-        )
-        shared_str = ", ".join(consensus.get("shared_features", [])) or "none"
-        agree_n = consensus.get("agree_count", 0)
-        agree_k = consensus.get("k", 3)
-        cons_dot = "px-dot-steel" if agree_n >= 2 else ("px-dot-gray" if agree_n == 1 else "px-dot-rust")
-        st.markdown(
-            f"<div class='ed-ledger'>"
-            f"<span><span class='px-dot {cons_dot}'></span><strong>XAI CONSENSUS: {agree_n}/{agree_k} TOP FEATURES AGREE (SHAP ∩ LIME)</strong></span>"
-            f"<span>OVERLAP <strong>{html.escape(shared_str)}</strong></span>"
-            f"<span>SHAP TOP-3 <strong>{html.escape(', '.join(consensus.get('shap_top', [])))}</strong></span>"
-            f"<span>LIME TOP-3 <strong>{html.escape(', '.join(consensus.get('lime_top', [])))}</strong></span>"
-            f"</div>",
             unsafe_allow_html=True,
         )
 
-        pred_trio_col, pred_body_col = st.columns([1.2, 7.8], gap="medium")
-        with pred_trio_col:
-            pred_trio_asset = trio_assets.get("talk") or trio_assets.get("idle")
-            if pred_trio_asset is not None:
-                pred_trio_markup = trio_html_widget(
-                    pred_trio_asset,
-                    height_px=100,
-                    pip="apple",
-                    night_auto=True,
-                    show_tooltip=False,
-                )
-                st.markdown(
-                    clean_html(f"""
-<div class="trio-sticky-anchor">
-<div class="trio-sticky-perch">{pred_trio_markup}</div>
-</div>
-"""),
-                    unsafe_allow_html=True,
-                )
+        with st.form("podium_prediction_form", border=False):
+            raw_form_inputs: dict[str, str] = {}
+            supplied_map = meta.get("supplied_source", {})
+            for group_name, group_cols in FEATURE_GROUPS.items():
+                st.markdown(f"<div class='ed-section-head'>{group_name.upper()} FEATURES</div>", unsafe_allow_html=True)
+                cols = st.columns(3)
+                for idx, fname in enumerate(group_cols):
+                    spec = FEATURE_SPECS[fname]
+                    with cols[idx % 3]:
+                        is_def = fname in defaulted_fields
+                        if is_def:
+                            st.markdown(
+                                f"<span class='defaulted-tag'>DEFAULT · {html.escape(spec.unit)}</span>",
+                                unsafe_allow_html=True,
+                            )
+                        else:
+                            src_tag = "CHAT" if supplied_map.get(fname) == "from_chat" else "RESOLVED"
+                            st.markdown(
+                                f"<span class='supplied-tag'>{src_tag} · {html.escape(spec.unit)}</span>",
+                                unsafe_allow_html=True,
+                            )
 
-        with pred_body_col:
+                        init_val = current_vals.get(fname, "")
+                        widget_label = f"{spec.label} [{spec.min_val:g}..{spec.max_val:g}]"
+                        widget_key = f"inp_{st.session_state.pred_form_version}_{fname}"
+
+                        if spec.dtype == "bool":
+                            bool_options = ["0 (No)", "1 (Yes)"]
+                            try:
+                                bool_idx = 1 if init_val not in ("", None) and float(init_val) == 1.0 else 0
+                            except (TypeError, ValueError):
+                                bool_idx = 0
+                            sel = st.selectbox(
+                                label=widget_label,
+                                options=bool_options,
+                                index=bool_idx,
+                                help=spec.help_text,
+                                key=widget_key,
+                            )
+                            raw_form_inputs[fname] = "1" if sel.startswith("1") else "0"
+                        else:
+                            # Unclamped text_input so TAs can test missing / out-of-range refusals
+                            raw_form_inputs[fname] = st.text_input(
+                                label=widget_label,
+                                value="" if init_val is None else str(init_val),
+                                help=spec.help_text,
+                                key=widget_key,
+                            )
+
+            st.markdown("<div class='ed-hairline'></div>", unsafe_allow_html=True)
+            submitted = st.form_submit_button("Predict podium & explain", type="primary", width="stretch")
+
+        if submitted:
+            cleaned_features, validation_errors = validate_manual_features(raw_form_inputs)
+            if validation_errors:
+                # Section 4.a.2: Refuse missing/out-of-range inputs clearly and return NO probability
+                st.session_state.pred_output = None
+                st.session_state.pred_llm_text = None
+                st.session_state.pred_llm_error = None
+                st.error("**Input Validation Failed — No probability returned:**\n\n" + "\n".join(f"- {e}" for e in validation_errors))
+            else:
+                assert cleaned_features is not None
+                _render_trio_rail(v2_trio_slot, generating=True, pip="apple", height_px=160)
+
+                prior_out = st.session_state.pred_output
+                st.session_state.pred_prev_prob = prior_out.probability if prior_out is not None else None
+
+                st.session_state.pred_form_values = cleaned_features
+                st.session_state.pred_defaulted = set()
+
+                pred_out = predictor.predict_and_explain(cleaned_features)
+                st.session_state.pred_output = pred_out
+
+                # Retrieve strictly pre-race KG facts (r.date < race_date_iso) using pred_meta["driverId"]
+                prerace_facts: Dict[str, Any] = {}
+                pred_driver_id = meta.get("driverId")
+                if pred_driver_id is not None and meta.get("race_date_iso"):
+                    try:
+                        prerace_facts = fetch_strictly_prerace_context(
+                            neo,
+                            driver_id=int(pred_driver_id),
+                            constructor_id=meta.get("constructorId"),
+                            circuit_id=meta.get("circuitId"),
+                            race_date_iso=meta["race_date_iso"],
+                        )
+                    except Exception:
+                        prerace_facts = {}
+                st.session_state.pred_prerace_facts = prerace_facts
+
+                exp_messages = build_prediction_explainer_prompt(
+                    driver_name=meta.get("driver_name", "Driver"),
+                    race_label=meta.get("race_label", "Race"),
+                    probability=pred_out.probability,
+                    threshold=pred_out.threshold,
+                    predicted_podium=pred_out.predicted_podium,
+                    feature_values=pred_out.feature_values,
+                    top_positive_shap=pred_out.top_positive_shap,
+                    top_negative_shap=pred_out.top_negative_shap,
+                    global_shap_summary=pred_out.global_shap_summary,
+                    prerace_kg_facts=prerace_facts,
+                )
+                pred_fallback_rows = build_prediction_fallback_rows(
+                    driver_name=meta.get("driver_name", "Driver"),
+                    race_label=meta.get("race_label", "Race"),
+                    probability=pred_out.probability,
+                    threshold=pred_out.threshold,
+                    predicted_podium=pred_out.predicted_podium,
+                    top_positive_shap=pred_out.top_positive_shap,
+                    top_negative_shap=pred_out.top_negative_shap,
+                    prerace_kg_facts=prerace_facts,
+                )
+                llm_exp = llm.generate(
+                    settings.models[model_a_id],
+                    exp_messages,
+                    fallback_rows=pred_fallback_rows,
+                    scope_note=PREDICTION_FALLBACK_SCOPE_NOTE,
+                    max_tokens=900,
+                )
+                st.session_state.pred_llm_text = llm_exp.answer
+                st.session_state.pred_llm_error = llm_exp.error_banner
+
+                log_turn(
+                    settings.log_path,
+                    {
+                        "view": "prediction",
+                        "driver": meta.get("driver_name"),
+                        "race": meta.get("race_label"),
+                        "features": pred_out.feature_values,
+                        "probability": pred_out.probability,
+                        "threshold": pred_out.threshold,
+                        "predicted_podium": pred_out.predicted_podium,
+                        "top_positive_shap": pred_out.top_positive_shap,
+                        "top_negative_shap": pred_out.top_negative_shap,
+                        "prompt": exp_messages,
+                        "answer": llm_exp.answer,
+                        "model": llm_exp.model_id,
+                        "latency_ms": llm_exp.latency_ms,
+                        "input_tokens": llm_exp.input_tokens,
+                        "output_tokens": llm_exp.output_tokens,
+                    },
+                )
+                _render_trio_rail(v2_trio_slot, generating=False, talk_briefly=True, pip="apple", height_px=160)
+
+        # Display Prediction Metrics + Dual XAI Tabs + Consensus Ledger + Pre-Race Leakage Audit
+        if st.session_state.pred_output is not None:
+            out = st.session_state.pred_output
+            prev_prob = st.session_state.pred_prev_prob
+            st.markdown("<div class='ed-hairline'></div>", unsafe_allow_html=True)
+            m1, m2, m3 = st.columns(3)
+            if prev_prob is not None:
+                delta_pp = (out.probability - prev_prob) * 100.0
+                delta_str = f"Δ {delta_pp:+.1f} pp vs prior (τ = {out.threshold:.1%})"
+            else:
+                delta_str = f"Milestone 1 τ = {out.threshold:.1%}"
+            m1.metric("Podium probability score", f"{out.probability:.1%}", delta_str)
+            m2.metric("Predicted class", "PODIUM (TOP 3)" if out.predicted_podium else "OUTSIDE TOP 3")
+            actual_pos = meta.get("actual_finish")
+            m3.metric(
+                "Actual finish (historical)",
+                f"P{actual_pos} ({meta.get('actual_status')})" if actual_pos is not None else "Unknown / Future",
+            )
+
+            # Cross-Method XAI Consensus Inline Ledger (SHAP ∩ LIME)
+            consensus = out.xai_consensus or compute_xai_consensus(
+                out.top_positive_shap, out.top_negative_shap, out.lime_contributions, k=3
+            )
+            shared_str = ", ".join(consensus.get("shared_features", [])) or "none"
+            agree_n = consensus.get("agree_count", 0)
+            agree_k = consensus.get("k", 3)
+            cons_dot = "px-dot-steel" if agree_n >= 2 else ("px-dot-gray" if agree_n == 1 else "px-dot-rust")
+            st.markdown(
+                f"<div class='ed-ledger'>"
+                f"<span><span class='px-dot {cons_dot}'></span><strong>XAI CONSENSUS: {agree_n}/{agree_k} TOP FEATURES AGREE (SHAP ∩ LIME)</strong></span>"
+                f"<span>OVERLAP <strong>{html.escape(shared_str)}</strong></span>"
+                f"<span>SHAP TOP-3 <strong>{html.escape(', '.join(consensus.get('shap_top', [])))}</strong></span>"
+                f"<span>LIME TOP-3 <strong>{html.escape(', '.join(consensus.get('lime_top', [])))}</strong></span>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+
             left_plot, right_text = st.columns([1.15, 1], gap="large")
             with left_plot:
                 st.markdown("<span class='ed-label'>LIVE LOCAL EXPLANATION · SHAP & LIME</span>", unsafe_allow_html=True)
