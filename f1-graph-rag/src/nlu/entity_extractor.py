@@ -167,14 +167,17 @@ class EntityExtractor:
         # 2. Drivers (full name first, then unambiguous surnames; flag ambiguous surnames)
         self._extract_drivers(norm_text, res)
 
-        # 3. Constructors (aliases + canonical names)
-        self._extract_constructor(norm_text, compact_text, res)
-
-        # 4. Races (Grand Prix name + optional year)
+        # 3. Races (Grand Prix name + optional year)
         self._extract_race(norm_text, res)
 
-        # 5. Circuits (aliases, full circuit name, or city/location)
+        # 4. Circuits (aliases, full circuit name, or city/location) — run BEFORE constructors
+        #    so circuit names like "Red Bull Ring" never trigger constructor "Red Bull".
         self._extract_circuit(norm_text, res)
+
+        # 5. Constructors (aliases + canonical names, masking circuit phrase "red bull ring")
+        ctor_norm = re.sub(r"\bred\s+bull\s+ring\b", " ", norm_text)
+        ctor_compact = ctor_norm.replace(" ", "")
+        self._extract_constructor(ctor_norm, ctor_compact, res)
 
         # 6. Pre-race numeric hints for chat-triggered podium prediction (e.g., "grid 4", "P2")
         self._extract_prerace_hints(text, res)
@@ -205,6 +208,13 @@ class EntityExtractor:
             y = int(m_after.group(1))
             res.entities["start_year"] = y + 1 if "after" in m_after.group(0).lower() else y
             res.entities["end_year"] = 2024
+            return
+
+        m_decade = re.search(r"\b(19[5-9]0|20[0-2]0)s\b", text, re.I)
+        if m_decade:
+            decade_start = int(m_decade.group(1))
+            res.entities["start_year"] = decade_start
+            res.entities["end_year"] = decade_start + 9
             return
 
         years = [int(y) for y in re.findall(r"\b(19[5-9]\d|20[0-2]\d)\b", text)]
@@ -241,6 +251,7 @@ class EntityExtractor:
         # Keep notable ambiguous F1 surnames explicit even if short
         explicit_check_surnames = {"hill", "schumacher", "verstappen", "rosberg", "sainz", "villeneuve", "piquet", "magnussen", "fittipaldi", "senna"}
 
+        ambiguous_hits: List[tuple[int, List[Dict[str, Any]]]] = []
         for skey, candidates in self.drivers_by_surname.items():
             if len(skey) < 4 and skey not in explicit_check_surnames:
                 continue
@@ -254,14 +265,23 @@ class EntityExtractor:
                 if len(candidates) == 1:
                     found.append((pos, candidates[0]))
                 else:
-                    # Ambiguous surname -> ask user instead of guessing!
-                    res.ambiguities["driver"] = candidates
+                    # Ambiguous surname -> preserve position & do not overwrite earlier hits
+                    ambiguous_hits.append((pos, candidates))
 
         found.sort(key=lambda x: x[0])
+        ambiguous_hits.sort(key=lambda x: x[0])
+
         if len(found) >= 1:
             res.entities["driver"] = found[0][1]
         if len(found) >= 2:
             res.entities["driver2"] = found[1][1]
+
+        # Assign ambiguous hits to the first open driver slot without overwriting existing entities/ambiguities
+        for _, cands in ambiguous_hits:
+            if "driver" not in res.entities and "driver" not in res.ambiguities:
+                res.ambiguities["driver"] = cands
+            elif "driver2" not in res.entities and "driver2" not in res.ambiguities:
+                res.ambiguities["driver2"] = cands
 
     def _extract_constructor(self, norm_text: str, compact_text: str, res: ExtractionResult) -> None:
         # Pass A: Compact & common aliases

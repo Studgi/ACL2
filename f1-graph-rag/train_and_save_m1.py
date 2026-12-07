@@ -129,7 +129,17 @@ def main() -> None:
 
     bundle_path = out_dir / "m1_podium_bundle.joblib"
     joblib.dump(bundle, bundle_path)
+
+    # Cache precomputed history lookup table for fast app startup
+    history_joblib_path = out_dir / "m1_history_lookup.joblib"
+    joblib.dump(table, history_joblib_path, compress=3)
+    try:
+        table.to_parquet(out_dir / "m1_history_lookup.parquet", index=False)
+    except Exception:
+        pass
+
     print(f"Saved Milestone 1 bundle -> {bundle_path.resolve()}")
+    print(f"Saved precomputed lookup cache -> {history_joblib_path.resolve()}")
     print(f"  Features: {len(FEATURES)} raw -> {len(feature_names_out)} after missing indicators")
     print(f"  Threshold in use (Milestone 1): {threshold:.4f}")
     print(f"  F1-optimal cut on this rebuild (cross-check only): {recomputed:.4f}")

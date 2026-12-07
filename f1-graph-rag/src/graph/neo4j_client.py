@@ -30,6 +30,22 @@ class Neo4jClient:
     def close(self) -> None:
         self._driver.close()
 
+    def get_schema_counts(self) -> Dict[str, Any]:
+        """Read-only check of Milestone 2 node/relationship counts and labels (graceful offline fallback)."""
+        try:
+            with self._driver.session(database=self._database) as session:
+                n_rec = session.run("MATCH (n) RETURN count(n) AS nodes").single()
+                r_rec = session.run("MATCH ()-[r]->() RETURN count(r) AS rels").single()
+                lbls = [rec["label"] for rec in session.run("CALL db.labels() YIELD label RETURN label")]
+            return {
+                "online": True,
+                "nodes": int(n_rec["nodes"]) if n_rec else 0,
+                "relationships": int(r_rec["rels"]) if r_rec else 0,
+                "labels": sorted(lbls),
+            }
+        except Exception as exc:
+            return {"online": False, "error": str(exc)}
+
     def run_template(
         self,
         template_name: str,

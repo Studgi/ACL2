@@ -177,25 +177,111 @@ it. Those are the honest numbers, and they are much lower.
 & \textbf{Tuning set (50 Q)} & \textbf{Held-out set (30 Q)}\\
 \midrule
 Rule-based, before improvement & 56\,\% & ---\\
-Rule-based, after improvement  & \textbf{100\,\%} \nb{(in-sample)} & \textbf{43\,\%}\\
+Rule-based, after improvement  & \textbf{100.0\,\%} \nb{(in-sample)} & 43.3\,\% \nb{(13/30; 3/3 OOD)}\\
 \addlinespace
-Neural, before improvement     & 46\,\% & ---\\
-Neural, after calibration      & \textbf{66\,\%} \nb{(in-sample)} & \textbf{37\,\%}\\
+Neural (\code{all-MiniLM-L6-v2}, before calibration) & 46\,\% & ---\\
+Neural (\code{all-MiniLM-L6-v2}, \code{top\_k=1}, 10 seeds) & 66.0\,\% & 40.0\,\% \nb{(12/30)}\\
+Neural (\code{all-MiniLM-L6-v2}, \code{top\_k=2}, 10 seeds) & 80.0\,\% & 46.7\,\% \nb{(14/30)}\\
+Neural (\code{all-mpnet-base-v2}, \code{top\_k=1}, 10 seeds) & 84.0\,\% & 60.0\,\% \nb{(18/30)}\\
+Neural (\code{all-mpnet-base-v2}, \code{top\_k=2}, 10 seeds) & \textbf{90.0\,\%} & \textbf{63.3\,\%} \nb{(19/30)}\\
 \bottomrule
 \end{tabular}
-\caption{Intent accuracy. The in-sample column is reported for transparency, not as a
-performance claim.}
+\caption{Intent accuracy measured by \code{python -m evaluation.eval\_intents --compare-models}.
+Expanding general F1 seed phrasings from 5 to 10 per intent (without touching
+\code{heldout\_intents.py}), averaging top-2 cosine similarities (\code{top\_k=2}), and
+comparing \code{all-mpnet-base-v2} lifted held-out neural accuracy to 63.3\,\%. The
+in-sample rule-based column is reported for transparency, not as a performance claim.}
 \end{table}
 
 \subsection{What the confusion matrices show}
 
 Both classifiers fail in the same direction, and it is the safe direction. For the
-rule-based classifier, \textbf{11 of 22} pre-improvement errors and \textbf{11 of 17}
+rule-based classifier, \textbf{11 of 22} pre-improvement errors and \textbf{12 of 17}
 held-out errors are in-domain questions wrongly sent to \code{out\_of\_scope}: when no
 pattern matches, the classifier refuses rather than guessing. For the neural classifier
 before calibration, \textbf{22 of 50} questions were marked \emph{uncertain} and the user
 was asked to rephrase. Neither failure produces a confidently wrong answer, which is the
 behaviour the brief asks for; but both reduce usefulness.
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccccccccc@{}}
+\toprule
+\textbf{True $\downarrow$ / Pred $\rightarrow$} & \textbf{DP} & \textbf{CP} & \textbf{H2H} & \textbf{RCF} & \textbf{QG} & \textbf{PS} & \textbf{SH} & \textbf{RR} & \textbf{PP} & \textbf{OOD}\\
+\midrule
+Driver perf.\ (DP)        & \textbf{2} & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1\\
+Constructor perf.\ (CP)   & 0 & \textbf{3} & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0\\
+Head-to-head (H2H)        & 0 & 1 & \textbf{1} & 0 & 0 & 0 & 0 & 0 & 0 & 1\\
+Race/circuit facts (RCF)  & 0 & 0 & 0 & \textbf{1} & 0 & 0 & 1 & 0 & 0 & 1\\
+Qualifying/grid (QG)      & 0 & 0 & 0 & 0 & \textbf{1} & 0 & 0 & 0 & 0 & 2\\
+Pit stops (PS)            & 0 & 0 & 0 & 0 & 0 & \textbf{1} & 0 & 0 & 0 & 2\\
+Season history (SH)       & 0 & 1 & 0 & 0 & 0 & 0 & \textbf{0} & 0 & 0 & 2\\
+Retirements (RR)          & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{0} & 0 & 3\\
+Podium pred.\ (PP)        & 2 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{1} & 0\\
+Out of scope (OOD)        & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{3}\\
+\bottomrule
+\end{tabular}
+\caption{Rule-based confusion matrix measured on the strictly held-out 30-question set
+(\code{HELDOUT\_INTENT\_SET}, 13/30 = 43.3\,\% accuracy; reproduced by
+\code{python -m evaluation.eval\_intents}). On the 50-question tuning set
+(\code{EVAL\_INTENT\_SET}), the rule-based matrix is the exact 5-per-class identity
+diagonal (50/50 = 100.0\,\%).}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{@{}lccccccccccc@{}}
+\toprule
+\textbf{True $\downarrow$ / Pred $\rightarrow$} & \textbf{DP} & \textbf{CP} & \textbf{H2H} & \textbf{RCF} & \textbf{QG} & \textbf{PS} & \textbf{SH} & \textbf{RR} & \textbf{PP} & \textbf{OOD} & \textbf{Unc}\\
+\midrule
+Driver perf.\ (DP)        & \textbf{3} & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0\\
+Constructor perf.\ (CP)   & 1 & \textbf{0} & 0 & 0 & 1 & 0 & 0 & 1 & 0 & 0 & 0\\
+Head-to-head (H2H)        & 0 & 1 & \textbf{1} & 0 & 0 & 0 & 1 & 0 & 0 & 0 & 0\\
+Race/circuit facts (RCF)  & 0 & 1 & 0 & \textbf{1} & 0 & 0 & 1 & 0 & 0 & 0 & 0\\
+Qualifying/grid (QG)      & 1 & 0 & 0 & 0 & \textbf{1} & 1 & 0 & 0 & 0 & 0 & 0\\
+Pit stops (PS)            & 0 & 0 & 0 & 0 & 0 & \textbf{2} & 0 & 0 & 0 & 0 & 1\\
+Season history (SH)       & 0 & 1 & 0 & 0 & 0 & 0 & \textbf{2} & 0 & 0 & 0 & 0\\
+Retirements (RR)          & 0 & 1 & 0 & 0 & 0 & 0 & 0 & \textbf{2} & 0 & 0 & 0\\
+Podium pred.\ (PP)        & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{2} & 0 & 1\\
+Out of scope (OOD)        & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{0} & 2\\
+\bottomrule
+\end{tabular}
+\caption{Neural embedding (\code{all-MiniLM-L6-v2}, \code{top\_k=2}, 10 seeds/intent)
+confusion matrix measured on the strictly held-out 30-question set
+(\code{HELDOUT\_INTENT\_SET}, 14/30 = 46.7\,\% accuracy; 40/50 = 80.0\,\% on
+\code{EVAL\_INTENT\_SET}), including the \emph{Uncertain} (\textbf{Unc}) rephrase column.}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{@{}lccccccccccc@{}}
+\toprule
+\textbf{True $\downarrow$ / Pred $\rightarrow$} & \textbf{DP} & \textbf{CP} & \textbf{H2H} & \textbf{RCF} & \textbf{QG} & \textbf{PS} & \textbf{SH} & \textbf{RR} & \textbf{PP} & \textbf{OOD} & \textbf{Unc}\\
+\midrule
+Driver perf.\ (DP)        & \textbf{2} & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1\\
+Constructor perf.\ (CP)   & 1 & \textbf{0} & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 1\\
+Head-to-head (H2H)        & 0 & 0 & \textbf{3} & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0\\
+Race/circuit facts (RCF)  & 0 & 0 & 0 & \textbf{2} & 0 & 0 & 1 & 0 & 0 & 0 & 0\\
+Qualifying/grid (QG)      & 1 & 0 & 0 & 1 & \textbf{1} & 0 & 0 & 0 & 0 & 0 & 0\\
+Pit stops (PS)            & 0 & 0 & 0 & 0 & 0 & \textbf{3} & 0 & 0 & 0 & 0 & 0\\
+Season history (SH)       & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{3} & 0 & 0 & 0 & 0\\
+Retirements (RR)          & 0 & 1 & 0 & 0 & 0 & 0 & 0 & \textbf{2} & 0 & 0 & 0\\
+Podium pred.\ (PP)        & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{3} & 0 & 0\\
+Out of scope (OOD)        & 1 & 0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 & \textbf{0} & 1\\
+\bottomrule
+\end{tabular}
+\caption{Neural embedding (\code{all-mpnet-base-v2}, \code{top\_k=2}, 10 seeds/intent)
+confusion matrix measured on the strictly held-out 30-question set
+(\code{HELDOUT\_INTENT\_SET}, 19/30 = 63.3\,\% accuracy; 45/50 = 90.0\,\% on
+\code{EVAL\_INTENT\_SET}), reproduced via
+\code{python -m evaluation.eval\_intents --model sentence-transformers/all-mpnet-base-v2 --top-k 2}.}
+\end{table}
 
 \subsection{What was changed, and why the neural fix was a calibration problem}
 
@@ -234,14 +320,17 @@ what the held-out set exposes.
 
 \subsection{Which classifier is deployed}
 
-\textbf{The rule-based classifier is deployed}, on three grounds. It is more accurate on
-both sets (43\,\% versus 37\,\% held out). It is deterministic, so a question routes the
-same way every time, which matters for a system whose selling point is reproducible
-grounding. And after calibration the neural classifier under-refuses: on the held-out set
-it sends two of three out-of-scope questions to an in-domain intent, including
-\emph{``Recommend a good hotel near the Monaco paddock''}, whereas the rule-based
-classifier refuses all of them. Lower margins bought recall at the cost of out-of-scope
-precision, and for this system that is the wrong trade.
+\textbf{The rule-based classifier remains deployed as the default}, even though expanding
+general seed phrasings to 10 per intent and switching to \code{top\_k=2} cosine averaging
+lifted \code{all-MiniLM-L6-v2} to 46.7\,\% held-out accuracy and \code{all-mpnet-base-v2}
+to \textbf{63.3\,\%} held-out accuracy (90.0\,\% on the 50-question set). The decisive
+reason is out-of-scope safety: under the brief's strict rule that the neural classifier
+must never refuse by embedding similarity alone, both embedding backbones route 1--2 of
+the 3 unseen held-out out-of-scope questions (such as \emph{``Recommend a good hotel near
+the Monaco paddock''}) to an in-domain intent and refuse 0/3 directly, whereas the
+deterministic rule-based classifier refuses \textbf{3/3} cleanly without executing Cypher.
+Both classifiers remain selectable in the sidebar so evaluators can inspect the recall
+versus out-of-scope-precision trade-off live.
 
 \section{Language model comparison}
 
@@ -308,6 +397,43 @@ figures shaped like the examples. For a system whose whole purpose is to avoid i
 numbers, few-shot examples are an actively harmful prompt feature. \textbf{Zero-shot is
 deployed.}
 
+\subsection{Qualitative rubric template (40 items)}
+
+To evaluate fluency and non-causal phrasing across all ten intents,
+\code{python -m evaluation.eval\_llms --qual-sheet} prints a 40-item hand-scoring sheet
+(4 distinct questions per intent across all 10 intents, including
+\code{podium\_prediction} and \code{out\_of\_scope}) showing every compared model's answer
+beside two independent 1--5 fluency slots and a binary causal-language flag. Table~6
+provides the structured summary template to be filled by hand once the live sheet is
+generated with Neo4j and Groq credentials.
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Intent (4 items each)} & \textbf{Items} & \textbf{Rater 1 Fluency (1--5)} & \textbf{Rater 2 Fluency (1--5)} & \textbf{Causal Flag (Y/N)}\\
+\midrule
+\code{driver\_performance}       & 1--4   & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
+\code{constructor\_performance}  & 5--8   & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
+\code{head\_to\_head}            & 9--12  & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
+\code{race\_circuit\_facts}      & 13--16 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
+\code{qualifying\_grid}          & 17--20 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
+\code{pit\_stops\_strategy}      & 21--24 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
+\code{season\_history}           & 25--28 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
+\code{retirements\_reliability}  & 29--32 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
+\code{podium\_prediction}        & 33--36 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
+\code{out\_of\_scope}            & 37--40 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
+\midrule
+\textbf{Overall (40 items)}      & 1--40  & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
+\bottomrule
+\end{tabular}
+\caption{Qualitative rubric hand-scoring summary template (40 items: 4 per intent $\times$
+10 intents). Generate the full per-model answer sheet via
+\code{python -m evaluation.eval\_llms --qual-sheet} (or \code{--dry-run} offline) and
+record rater scores after manual review.}
+\end{table}
+
 \section{Podium prediction and its explanation}
 \label{sec:prediction}
 
@@ -371,6 +497,16 @@ answer a question the graph had answered with the wrong data.}\\
 \endhead
 \bottomrule
 \endlastfoot
+Intent & Bare \emph{``podium''}/\emph{``top 3''} rule misrouted factual podium questions
+to \code{podium\_prediction}; \emph{``Red Bull Ring''} fired constructor \code{Red Bull};
+and short 3-word queries (e.g.\ \emph{``Who is Messi?''}) were treated as implicit
+follow-ups.
+& Removed standalone weight on bare \code{podium}/\code{top 3} (requiring prediction or
+probability cues); guarded \code{TEAM\_NAME\_RE} with \code{(?!\textbackslash s+ring\textbackslash b)};
+and restricted \code{is\_implicit\_followup} to explicit follow-up phrasing or pure F1
+entity tokens. Removed similarity-only OOD refusal (\code{best\_score >= 0.62}) in
+\code{EmbeddingIntentClassifier}.\\
+\addlinespace
 Entity & Almost every question filtered to one obscure driver, returning zero rows.
 & \code{drivers.csv} contains a 1960s driver named \textbf{Paddy Driver}, and the
 surname pass matched the word \emph{``driver''}. A stop-list existed but did not contain

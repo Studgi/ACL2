@@ -1,13 +1,15 @@
 # src/nlu/intent_classifiers.py
 from __future__ import annotations
 
+import csv
 import re
+import unicodedata
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
-import numpy as np
-from sentence_transformers import SentenceTransformer
-
+from src.nlu.entity_extractor import CIRCUIT_ALIASES, CONSTRUCTOR_ALIASES
 from src.nlu.intents import ALL_INTENTS, INTENT_SPECS
 
 
@@ -33,21 +35,133 @@ FOLLOWUP_PATTERNS = [
 
 PRONOUN_FOLLOWUP_RE = re.compile(r"\b(he|his|him|they|their|them|there)\b", re.I)
 
+_NON_FOLLOWUP_QUESTION_RE = re.compile(
+    r"\b(who|what|where|when|why|how|which|is|are|was|were|did|do|does|will|would|"
+    r"could|can|won|win|wins|predict|prediction|forecast|tell|list|show|compare|"
+    r"give|explain|count|score|recommend)\b",
+    re.I,
+)
 
-def is_implicit_followup(text: str, cached_intent: Optional[str]) -> bool:
-    """Detect follow-ups that reuse the cached intent instead of naming a new one."""
+_FOLLOWUP_CONNECTORS = {"and", "in", "at", "for", "of", "the", "vs", "versus", "or", "to"}
+_YEAR_TOKEN_RE = re.compile(r"^(19[5-9]\d|20[0-2]\d)$")
+
+
+def _norm_token(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", text)
+    ascii_only = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9\s]", " ", ascii_only.lower()).strip()
+
+
+def _find_data_dir() -> Optional[Path]:
+    root = Path(__file__).resolve().parents[2]
+    for candidate in (root / "data", root, root.parent / "data", root.parent):
+        if (candidate / "drivers.csv").exists():
+            return candidate
+    return None
+
+
+@lru_cache(maxsize=1)
+def _load_f1_entity_tokens() -> frozenset[str]:
+    """Load known F1 driver, constructor, and circuit tokens for entity-only follow-up checks."""
+    tokens: set[str] = set()
+    for alias in list(CONSTRUCTOR_ALIASES.keys()) + list(CONSTRUCTOR_ALIASES.values()):
+        tokens.update(w for w in _norm_token(alias).split() if len(w) >= 2)
+    for alias in list(CIRCUIT_ALIASES.keys()) + list(CIRCUIT_ALIASES.values()):
+        tokens.update(w for w in _norm_token(alias).split() if len(w) >= 2)
+
+    data_dir = _find_data_dir()
+    if data_dir is not None:
+        csv_specs = (
+            ("drivers.csv", ("forename", "surname")),
+            ("constructors.csv", ("name",)),
+            ("circuits.csv", ("name", "location", "country")),
+        )
+        for fname, cols in csv_specs:
+            path = data_dir / fname
+            if not path.exists():
+                continue
+            try:
+                with path.open(encoding="utf-8-sig", newline="") as f:
+                    for row in csv.DictReader(f):
+                        for col in cols:
+                            val = row.get(col, "")
+                            for w in _norm_token(val).split():
+                                if len(w) >= 3:
+                                    tokens.add(w)
+            except OSError:
+                continue
+
+    # Exclude generic English question/stop words even if they appear in a circuit/driver name
+    tokens -= {
+        "who", "what", "where", "when", "why", "how", "which", "is", "are", "was",
+        "were", "did", "do", "does", "will", "would", "could", "can", "the", "and",
+        "for", "from", "with", "that", "this", "driver", "race", "circuit", "park",
+        "grand", "prix", "international", "national", "street", "ring", "track",
+    }
+    return frozenset(tokens)
+
+
+def _has_ood_trigger(text: str) -> bool:
+    return any(regex.search(text) for regex, _ in RULE_PATTERNS["out_of_scope"])
+
+
+def _has_non_entity_intent_trigger(text: str) -> bool:
+    """Return True if text matches any non-constructor-name intent rule."""
+    for intent, patterns in RULE_PATTERNS.items():
+        if intent == "out_of_scope":
+            continue
+        for regex, _ in patterns:
+            if intent == "constructor_performance" and regex.pattern == TEAM_NAME_RE:
+                continue
+            if regex.search(text):
+                return True
+    return False
+
+
+def is_implicit_followup(
+    text: str,
+    cached_intent: Optional[str],
+    extracted_entities: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """
+    Detect follow-ups that reuse the cached intent instead of naming a new one.
+    Matches ONLY:
+      1. Explicit follow-up syntax ("and in 2020?", "what about Norris?", "same for..."), OR
+      2. Pure F1 entity-only replies (<= 3 words of known year/driver/constructor/circuit
+         tokens with no question words, intent keywords, or OOD triggers).
+    """
     if not cached_intent or cached_intent == "out_of_scope":
         return False
     cleaned = text.strip()
+    if not cleaned or _has_ood_trigger(cleaned):
+        return False
+
     if any(p.search(cleaned) for p in FOLLOWUP_PATTERNS):
         return True
-    # Very short entity-only reply like "Norris?" or "Monaco 2021?"
-    words = cleaned.rstrip("?!.").split()
-    if len(words) <= 3 and not re.search(
-        r"\b(predict|weather|salary|football|recipe|cook|movie|stock)\b", cleaned, re.I
-    ):
-        return True
-    return False
+
+    # Short replies without explicit follow-up phrasing must consist purely of F1 entity tokens
+    raw_words = cleaned.rstrip("?!.").split()
+    if not raw_words or len(raw_words) > 3:
+        return False
+    if _NON_FOLLOWUP_QUESTION_RE.search(cleaned) or _has_non_entity_intent_trigger(cleaned):
+        return False
+
+    norm_words = [w for w in _norm_token(cleaned).split() if w not in _FOLLOWUP_CONNECTORS]
+    if not norm_words:
+        return False
+
+    # Build allowed entity tokens from explicit extraction (if provided) + known F1 vocabulary
+    known_tokens = set(_load_f1_entity_tokens())
+    if extracted_entities:
+        for val in extracted_entities.values():
+            if isinstance(val, dict):
+                for v in val.values():
+                    if isinstance(v, str):
+                        known_tokens.update(_norm_token(v).split())
+            elif isinstance(val, (str, int)):
+                known_tokens.update(_norm_token(str(val)).split())
+
+    return all(bool(_YEAR_TOKEN_RE.match(w)) or w in known_tokens for w in norm_words)
 
 
 # ---------------------------------------------------------------------------
@@ -55,19 +169,19 @@ def is_implicit_followup(text: str, cached_intent: Optional[str]) -> bool:
 # ---------------------------------------------------------------------------
 
 TEAM_NAME_RE = (
-    r"\b(ferrari|mercedes|red\s*bull|mclaren|williams|renault|alpine|haas|sauber|"
+    r"\b(ferrari|mercedes|red\s*bull(?!\s+ring\b)|mclaren|williams|renault|alpine|haas|sauber|"
     r"aston\s*martin|alphatauri|alpha\s*tauri|toro\s*rosso|lotus|jordan|benetton|"
     r"brawn|force\s*india|racing\s*point|minardi|tyrrell|brabham|march)\b"
 )
 
 RULE_PATTERNS: Dict[str, List[Tuple[re.Pattern, float]]] = {
     "podium_prediction": [
-        # Order-independent: "podium probability" and "probability of a podium"
-        # must both match, so the two halves are not forced into one sequence.
-        (re.compile(r"\b(predict|prediction|forecast|probability|chance|chances|likelihood|odds)\b", re.I), 2.0),
-        (re.compile(r"\b(podium|top\s*3|top\s+three)\b", re.I), 1.6),
-        (re.compile(r"\b(will|would|could|can)\b.*\b(finish|reach|make|get|be)\b.*\bpodium\b", re.I), 3.4),
-        (re.compile(r"\bpodium\s+(model|probability|chances?|odds|prediction)\b", re.I), 3.4),
+        # Require prediction/forecast/probability/future-modal intent words;
+        # bare "podium" / "top 3" must NOT fire on factual historical questions.
+        (re.compile(r"\b(predict|prediction|forecast|probability|chance|chances|likelihood|odds)\b", re.I), 2.2),
+        (re.compile(r"\b(predict|prediction|forecast|probability|chance|chances|likelihood|odds|estimate)\b.*\b(podium|top\s*3|top\s+three)\b", re.I), 2.4),
+        (re.compile(r"\b(podium|top\s*3|top\s+three)\b.*\b(model|probability|chances?|odds|prediction|forecast|likelihood)\b", re.I), 3.4),
+        (re.compile(r"\b(will|would|could|can)\b.*\b(finish|reach|make|get|be)\b.*\b(podium|top\s*3|top\s+three)\b", re.I), 3.4),
         (re.compile(r"^\s*(predict|run\s+the\s+podium|estimate)\b", re.I), 3.4),
     ],
     "out_of_scope": [
@@ -122,7 +236,7 @@ RULE_PATTERNS: Dict[str, List[Tuple[re.Pattern, float]]] = {
         # "hosted" outranks the generic "championship" rule in season_history.
         (re.compile(r"\b(races?\s+held|hosted|host)\b", re.I), 3.0),
         (re.compile(r"\bhow\s+many\s+races?\b.*\b(at|on|circuit|track)\b", re.I), 2.5),
-        (re.compile(r"\b(top\s+(three|3)\s+finishers?|clocked\s+the\s+fastest\s+lap)\b", re.I), 3.0),
+        (re.compile(r"\b(top\s+(three|3)\s+finishers?|finished\s+(?:in\s+the\s+)?top\s+(?:three|3)|stood\s+on\s+the\s+podium|clocked\s+the\s+fastest\s+lap)\b", re.I), 3.0),
     ],
     "driver_performance": [
         (re.compile(r"\b(wins?|victories|podiums?|points?|average\s+finish|career|results?|scored?)\b", re.I), 1.8),
@@ -137,8 +251,13 @@ RULE_PATTERNS: Dict[str, List[Tuple[re.Pattern, float]]] = {
 class RuleBasedIntentClassifier:
     """Deterministic keyword + paraphrase regex classifier."""
 
-    def classify(self, text: str, cached_intent: Optional[str] = None) -> IntentResult:
-        if is_implicit_followup(text, cached_intent):
+    def classify(
+        self,
+        text: str,
+        cached_intent: Optional[str] = None,
+        extracted_entities: Optional[Dict[str, Any]] = None,
+    ) -> IntentResult:
+        if is_implicit_followup(text, cached_intent, extracted_entities=extracted_entities):
             return IntentResult(
                 intent=cached_intent,  # type: ignore[arg-type]
                 confidence=1.0,
@@ -197,21 +316,30 @@ class EmbeddingIntentClassifier:
         model_name: str = "sentence-transformers/all-MiniLM-L6-v2",
         min_score: float = 0.30,
         min_margin: float = 0.005,
+        top_k: int = 2,
+        encoder: Any = None,
     ) -> None:
-        # Thresholds are calibrated on the 50-question held-out set rather than
+        # Thresholds are calibrated on the 50-question tuning set rather than
         # guessed.  Every intent here is a family of F1 retrieval questions, so
         # their seed phrasings sit close together in the embedding space and the
-        # top-2 cosine margin is naturally small (often < 0.03).  A generic
-        # margin of 0.05 rejected 22/50 questions as "uncertain"; 0.005 keeps
-        # the rephrase behaviour for genuine ties while routing the rest.
+        # top-2 cosine margin is naturally small (often < 0.03).  `top_k=2` uses
+        # the mean of the top-2 cosine similarities per intent to reduce noise
+        # from any single outlier phrasing.
+        import numpy as np
+
         self.model_name = model_name
         self.min_score = min_score
         self.min_margin = min_margin
-        self.encoder = SentenceTransformer(model_name)
+        self.top_k = max(1, int(top_k))
+        if encoder is None:
+            from sentence_transformers import SentenceTransformer
+            self.encoder = SentenceTransformer(model_name)
+        else:
+            self.encoder = encoder
         self._rule_ood_guard = RULE_PATTERNS["out_of_scope"]
 
         # Pre-compute normalized embeddings for every intent's seed phrasings once
-        self._intent_embeddings: Dict[str, np.ndarray] = {}
+        self._intent_embeddings: Dict[str, Any] = {}
         for intent, spec in INTENT_SPECS.items():
             embs = self.encoder.encode(spec.example_phrasings, normalize_embeddings=True)
             self._intent_embeddings[intent] = np.asarray(embs, dtype=np.float32)
@@ -219,9 +347,16 @@ class EmbeddingIntentClassifier:
     def _has_explicit_ood_signal(self, text: str) -> bool:
         return any(regex.search(text) for regex, _ in self._rule_ood_guard)
 
-    def classify(self, text: str, cached_intent: Optional[str] = None) -> IntentResult:
+    def classify(
+        self,
+        text: str,
+        cached_intent: Optional[str] = None,
+        extracted_entities: Optional[Dict[str, Any]] = None,
+    ) -> IntentResult:
+        import numpy as np
+
         # 1. Handle follow-ups first so they reuse cached intent
-        if is_implicit_followup(text, cached_intent):
+        if is_implicit_followup(text, cached_intent, extracted_entities=extracted_entities):
             return IntentResult(
                 intent=cached_intent,  # type: ignore[arg-type]
                 confidence=1.0,
@@ -235,32 +370,35 @@ class EmbeddingIntentClassifier:
         q_emb = self.encoder.encode([text], normalize_embeddings=True)[0]
         scores: Dict[str, float] = {}
         for intent, embs in self._intent_embeddings.items():
-            # Top-1 cosine similarity against seed phrasings of each intent
-            scores[intent] = float(np.max(embs @ q_emb))
+            # Mean of top-k cosine similarities against seed phrasings of each intent
+            sims = [float(x) for x in (embs @ q_emb)]
+            k = min(self.top_k, len(sims))
+            top_sims = sorted(sims, reverse=True)[:k]
+            scores[intent] = sum(top_sims) / k
 
         ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
         best_intent, best_score = ranked[0]
         second_intent, second_score = ranked[1]
         margin = best_score - second_score
 
-        # 3. Rule: Do NOT mark out-of-scope by similarity alone!
+        # 3. Rule: NEVER mark out-of-scope by embedding similarity alone!
         if best_intent == "out_of_scope":
-            if explicit_ood or best_score >= 0.62:
+            if explicit_ood:
                 return IntentResult(
                     intent="out_of_scope",
                     confidence=best_score,
                     second_best_intent=second_intent,
                     second_best_score=second_score,
-                    reason="Matched out-of-scope examples/guard.",
+                    reason="Matched explicit out-of-scope guard.",
                 )
-            # Otherwise ask the user to rephrase instead of silently refusing
+            # Without an explicit OOD signal, ask the user to rephrase rather than refusing by similarity alone
             return IntentResult(
                 intent="uncertain",
                 confidence=best_score,
                 second_best_intent=second_intent,
                 second_best_score=second_score,
                 needs_rephrase=True,
-                reason="Low-confidence OOD similarity without explicit OOD signal; ask to rephrase.",
+                reason="OOD embedding similarity without explicit OOD signal; ask to rephrase.",
             )
 
         if explicit_ood and best_score < 0.60:

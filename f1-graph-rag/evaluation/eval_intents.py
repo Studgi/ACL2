@@ -1,19 +1,22 @@
 # evaluation/eval_intents.py
 """
-Evaluates Rule-Based vs Neural Embedding intent classifiers on >=50 labelled
-questions (>=5 per intent across all 10 intents, phrased differently from seed examples).
-Prints accuracy and full confusion matrices for Section 6.
+Evaluates Rule-Based vs Neural Embedding intent classifiers on BOTH:
+  1. EVAL_INTENT_SET (50 labelled questions: 5 per intent across all 10 intents)
+  2. HELDOUT_INTENT_SET (30 strictly held-out questions: 3 per intent across all 10 intents)
+
+Prints accuracy and full confusion matrices for both classifiers on both sets (Section 6).
 """
 from __future__ import annotations
 
-import pandas as pd
-from sklearn.metrics import accuracy_score, confusion_matrix
+import argparse
+from typing import List, Optional, Sequence, Tuple
 
+from evaluation.heldout_intents import HELDOUT_INTENT_SET
 from src.nlu.intent_classifiers import EmbeddingIntentClassifier, RuleBasedIntentClassifier
 from src.nlu.intents import ALL_INTENTS
 
-# 50 held-out evaluation questions (5 per intent across all 10 intents)
-EVAL_INTENT_SET = [
+# 50 labelled tuning-set evaluation questions (5 per intent across all 10 intents)
+EVAL_INTENT_SET: List[Tuple[str, str]] = [
     # 1. driver_performance (5)
     ("How many Grand Prix victories did Vettel achieve in 2013?", "driver_performance"),
     ("What is Raikkonen's mean finishing spot at Spa?", "driver_performance"),
@@ -77,33 +80,128 @@ EVAL_INTENT_SET = [
 ]
 
 
-def main() -> None:
-    rule_clf = RuleBasedIntentClassifier()
-    neural_clf = EmbeddingIntentClassifier()
+def compute_accuracy(y_true: Sequence[str], y_pred: Sequence[str]) -> float:
+    if not y_true:
+        return 0.0
+    return sum(1 for t, p in zip(y_true, y_pred) if t == p) / len(y_true)
 
-    y_true = [label for _, label in EVAL_INTENT_SET]
-    y_rule = [rule_clf.classify(q).intent for q, _ in EVAL_INTENT_SET]
-    y_neural = []
-    for q, _ in EVAL_INTENT_SET:
-        res = neural_clf.classify(q)
-        y_neural.append("uncertain" if res.needs_rephrase else res.intent)
 
-    print(f"Total labelled evaluation items: {len(EVAL_INTENT_SET)} ({len(ALL_INTENTS)} intents x 5)")
-    print(f"Rule-Based Accuracy      : {accuracy_score(y_true, y_rule):.2%}")
-    print(f"Neural Embedding Accuracy: {accuracy_score(y_true, y_neural):.2%}\n")
+def compute_confusion_matrix(
+    y_true: Sequence[str], y_pred: Sequence[str], labels: Sequence[str]
+) -> List[List[int]]:
+    idx = {lbl: i for i, lbl in enumerate(labels)}
+    mat = [[0 for _ in labels] for _ in labels]
+    for t, p in zip(y_true, y_pred):
+        if t in idx and p in idx:
+            mat[idx[t]][idx[p]] += 1
+    return mat
 
-    labels_with_unc = ALL_INTENTS + ["uncertain"]
-    print("=== Rule-Based Confusion Matrix ===")
-    cm_rule = pd.DataFrame(confusion_matrix(y_true, y_rule, labels=ALL_INTENTS), index=ALL_INTENTS, columns=ALL_INTENTS)
-    print(cm_rule.to_string())
 
-    print("\n=== Neural Embedding Confusion Matrix ===")
-    cm_neural = pd.DataFrame(
-        confusion_matrix(y_true, y_neural, labels=labels_with_unc),
-        index=labels_with_unc,
-        columns=labels_with_unc,
+def format_confusion_matrix(
+    y_true: Sequence[str], y_pred: Sequence[str], labels: Sequence[str]
+) -> str:
+    mat = compute_confusion_matrix(y_true, y_pred, labels)
+    try:
+        import pandas as pd
+
+        return pd.DataFrame(mat, index=list(labels), columns=list(labels)).to_string()
+    except ModuleNotFoundError:
+        short = [lbl[:10] for lbl in labels]
+        row_w = max(len(lbl) for lbl in labels) + 2
+        col_w = max(max(len(s) for s in short), 4) + 1
+        header = " " * row_w + "".join(s.rjust(col_w) for s in short)
+        lines = [header]
+        for lbl, row in zip(labels, mat):
+            lines.append(lbl.ljust(row_w) + "".join(str(v).rjust(col_w) for v in row))
+        return "\n".join(lines)
+
+
+def evaluate_dataset(
+    name: str,
+    dataset: Sequence[Tuple[str, str]],
+    rule_clf: RuleBasedIntentClassifier,
+    neural_clf: Optional[EmbeddingIntentClassifier],
+) -> None:
+    y_true = [label for _, label in dataset]
+    y_rule = [rule_clf.classify(q).intent for q, _ in dataset]
+    rule_acc = compute_accuracy(y_true, y_rule)
+
+    print(f"\n==================== {name} ({len(dataset)} items) ====================")
+    print(f"Rule-Based Accuracy      : {rule_acc:.2%} ({sum(t == p for t, p in zip(y_true, y_rule))}/{len(y_true)})")
+
+    if neural_clf is not None:
+        y_neural = []
+        for q, _ in dataset:
+            res = neural_clf.classify(q)
+            y_neural.append("uncertain" if res.needs_rephrase else res.intent)
+        neural_acc = compute_accuracy(y_true, y_neural)
+        print(
+            f"Neural Embedding Accuracy: {neural_acc:.2%} "
+            f"({sum(t == p for t, p in zip(y_true, y_neural))}/{len(y_true)})"
+        )
+    else:
+        y_neural = None
+        print("Neural Embedding Accuracy: [skipped — install sentence-transformers & numpy to run]")
+
+    print(f"\n=== Rule-Based Confusion Matrix ({name}) ===")
+    print(format_confusion_matrix(y_true, y_rule, ALL_INTENTS))
+
+    if y_neural is not None:
+        labels_with_unc = ALL_INTENTS + ["uncertain"]
+        print(f"\n=== Neural Embedding Confusion Matrix ({name}) ===")
+        print(format_confusion_matrix(y_true, y_neural, labels_with_unc))
+
+
+def main(argv: Optional[List[str]] = None) -> None:
+    parser = argparse.ArgumentParser(description="Evaluate Rule-Based and Neural intent classifiers.")
+    parser.add_argument(
+        "--rule-only",
+        action="store_true",
+        help="Evaluate only the Rule-Based classifier without loading sentence-transformers.",
     )
-    print(cm_neural.to_string())
+    parser.add_argument(
+        "--model",
+        type=str,
+        default="sentence-transformers/all-MiniLM-L6-v2",
+        help="Sentence-Transformers model name for EmbeddingIntentClassifier.",
+    )
+    parser.add_argument(
+        "--top-k",
+        type=int,
+        default=2,
+        help="Number of top cosine similarities averaged per intent (default: 2).",
+    )
+    parser.add_argument(
+        "--compare-models",
+        action="store_true",
+        help="Compare all-MiniLM-L6-v2 vs all-mpnet-base-v2 (and top_k=1 vs top_k=2).",
+    )
+    args = parser.parse_args(argv)
+
+    rule_clf = RuleBasedIntentClassifier()
+    neural_clf: Optional[EmbeddingIntentClassifier] = None
+    if not args.rule_only:
+        try:
+            neural_clf = EmbeddingIntentClassifier(model_name=args.model, top_k=args.top_k)
+        except ModuleNotFoundError as exc:
+            print(f"[Notice] Skipping Neural Embedding classifier ({exc}).")
+
+    evaluate_dataset("Tuning Set (EVAL_INTENT_SET)", EVAL_INTENT_SET, rule_clf, neural_clf)
+    evaluate_dataset("Strictly Held-Out Set (HELDOUT_INTENT_SET)", HELDOUT_INTENT_SET, rule_clf, neural_clf)
+
+    if args.compare_models and not args.rule_only:
+        print("\n==================== Embedding Model & top_k Comparison ====================")
+        for mname in ("sentence-transformers/all-MiniLM-L6-v2", "sentence-transformers/all-mpnet-base-v2"):
+            for k in (1, 2):
+                try:
+                    cand = EmbeddingIntentClassifier(model_name=mname, top_k=k)
+                except Exception as exc:
+                    print(f"  {mname} (top_k={k}): unavailable ({exc})")
+                    continue
+                for label, ds in (("Tuning50", EVAL_INTENT_SET), ("Heldout30", HELDOUT_INTENT_SET)):
+                    y_t = [lbl for _, lbl in ds]
+                    y_p = [("uncertain" if cand.classify(q).needs_rephrase else cand.classify(q).intent) for q, _ in ds]
+                    print(f"  {mname} | top_k={k} | {label}: {compute_accuracy(y_t, y_p):.2%}")
 
 
 if __name__ == "__main__":

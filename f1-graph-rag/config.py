@@ -35,8 +35,11 @@ class Settings:
 def _read_neo4j_config() -> dict[str, str]:
     """Read Neo4j credentials from environment or Milestone 2's config.txt."""
     cfg: dict[str, str] = {}
-    config_file = ROOT_DIR / "config.txt"
-    if config_file.exists():
+    config_file = next(
+        (p for p in (ROOT_DIR / "config.txt", ROOT_DIR.parent / "config.txt") if p.exists()),
+        None,
+    )
+    if config_file is not None:
         for line in config_file.read_text(encoding="utf-8-sig").splitlines():
             line = line.strip()
             if not line or line.startswith("#") or "=" not in line:

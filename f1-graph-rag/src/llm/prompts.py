@@ -2,13 +2,291 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List
+import re
+from typing import Any, Dict, List, Tuple
 
 QA_PERSONA = (
     "You are an expert Formula 1 Race Data Analyst and Archivist. "
     "You communicate like a knowledgeable, concise motorsport broadcaster who relies "
     "exclusively on verified database records and never speculates."
 )
+
+PREDICTION_FALLBACK_SCOPE_NOTE = (
+    "Milestone 1 pre-race podium model output and live local SHAP contributions "
+    "(statistical associations only, not causal claims)."
+)
+
+# Plain-English F1 phrase mappings for Milestone 1 pre-race features.
+# Used both to clarify SHAP feature names in prompts and to evaluate
+# explanation fidelity accurately when an LLM paraphrases snake_case names.
+FEATURE_PLAIN_PHRASES: Dict[str, Tuple[str, ...]] = {
+    "grid_position": (
+        "grid position",
+        "starting grid",
+        "starting position",
+        "grid slot",
+        "starting slot",
+        "pole position",
+        "front row",
+        "from pole",
+        "on pole",
+        "starting p",
+        "starts p",
+        "grid",
+    ),
+    "grid_missing": (
+        "grid missing",
+        "pit-lane start",
+        "pit lane start",
+        "missing grid",
+    ),
+    "qualifying_position": (
+        "qualifying position",
+        "qualifying classification",
+        "qualifying rank",
+        "qualifying result",
+        "saturday qualifying",
+        "qualified",
+        "qualifying",
+        "quali",
+    ),
+    "q1_gap_percent": (
+        "q1 gap",
+        "q1 pace",
+        "fastest q1",
+        "qualifying gap",
+        "q1 time",
+    ),
+    "q1_gap_observed": (
+        "q1 time observed",
+        "q1 observed",
+        "recorded q1",
+        "q1 gap observed",
+    ),
+    "reached_q2": (
+        "reached q2",
+        "made q2",
+        "advanced to q2",
+        "q2 appearance",
+        "q2",
+    ),
+    "reached_q3": (
+        "reached q3",
+        "made q3",
+        "advanced to q3",
+        "top-10 shootout",
+        "top 10 shootout",
+        "q3 shootout",
+        "q3 appearance",
+        "q3",
+    ),
+    "qualifying_missing": (
+        "qualifying missing",
+        "qualifying data missing",
+        "no qualifying",
+        "missing qualifying",
+    ),
+    "driver_form_podium_rate": (
+        "driver form podium rate",
+        "driver podium rate",
+        "recent podium rate",
+        "podium rate",
+        "recent podiums",
+        "podium form",
+        "recent driver form",
+    ),
+    "driver_form_mean_finish": (
+        "driver form mean finish",
+        "mean finish",
+        "average finish",
+        "average finishing",
+        "recent finishing",
+        "recent finish",
+        "recent results",
+    ),
+    "driver_form_quali_gap": (
+        "driver form quali gap",
+        "mean q1 gap",
+        "average q1 gap",
+        "recent qualifying pace",
+        "qualifying form",
+        "quali pace",
+        "recent qualifying gap",
+    ),
+    "driver_career_starts": (
+        "career starts",
+        "prior career starts",
+        "grand prix starts",
+        "prior starts",
+        "career races",
+        "experience",
+    ),
+    "constructor_form_podium_rate": (
+        "constructor form podium rate",
+        "constructor podium rate",
+        "team podium rate",
+        "constructor podium",
+        "team podium",
+        "constructor form",
+        "team form",
+        "team's recent form",
+        "car form",
+    ),
+    "constructor_form_mechanical_rate": (
+        "constructor form mechanical rate",
+        "mechanical dnf rate",
+        "mechanical failure",
+        "mechanical retirement",
+        "mechanical reliability",
+        "dnf rate",
+        "car reliability",
+        "team reliability",
+        "reliability",
+    ),
+    "driver_standing_rank": (
+        "driver standing rank",
+        "driver championship rank",
+        "championship rank",
+        "championship position",
+        "driver standings",
+        "wdc rank",
+        "standings rank",
+        "championship standing",
+    ),
+    "driver_standing_points": (
+        "driver standing points",
+        "driver championship points",
+        "championship points",
+        "driver points",
+        "wdc points",
+        "points tally",
+        "cumulative points",
+    ),
+    "driver_standing_missing": (
+        "driver standing missing",
+        "driver standings missing",
+        "season opener",
+        "no prior standings",
+        "round 1",
+    ),
+    "constructor_standing_rank": (
+        "constructor standing rank",
+        "constructor championship rank",
+        "constructor rank",
+        "constructors championship",
+        "constructors' championship",
+        "wcc rank",
+        "team standings",
+        "team rank",
+    ),
+    "constructor_standing_points": (
+        "constructor standing points",
+        "constructor championship points",
+        "constructor points",
+        "wcc points",
+        "team points",
+    ),
+    "constructor_standing_missing": (
+        "constructor standing missing",
+        "constructor standings missing",
+        "season opener",
+        "no prior constructor standings",
+        "round 1",
+    ),
+    "round": (
+        "season round",
+        "round number",
+        "race round",
+        "championship round",
+        "round",
+    ),
+    "field_size": (
+        "field size",
+        "number of cars",
+        "entrants",
+        "grid size",
+        "cars starting",
+    ),
+    "driver_age_years": (
+        "driver age",
+        "age on race day",
+        "years old",
+        "age",
+    ),
+    "is_home": (
+        "home grand prix",
+        "home race",
+        "home gp",
+        "home crowd",
+        "home soil",
+    ),
+}
+
+_MISSING_CUE_RE = re.compile(
+    r"\b(missing|unavailable|not\s+recorded|no\s+prior|absent|imputed|opener|round\s+1)\b",
+    re.I,
+)
+
+
+def feature_mentioned_in_text(feature_name: str, text: str) -> bool:
+    """Return True if a Milestone 1 feature name (or plain-English F1 paraphrase) appears in text."""
+    lower = text.lower()
+    raw_lower = feature_name.lower()
+    spaced = raw_lower.replace("_", " ")
+    if raw_lower in lower or spaced in lower:
+        return True
+
+    is_missing_ind = raw_lower.endswith("_was_missing")
+    base_name = raw_lower[: -len("_was_missing")] if is_missing_ind else raw_lower
+    phrases = FEATURE_PLAIN_PHRASES.get(base_name, ())
+
+    matched_base = False
+    for phrase in phrases:
+        if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", lower):
+            matched_base = True
+            break
+
+    if not is_missing_ind:
+        return matched_base
+    return matched_base and bool(_MISSING_CUE_RE.search(lower))
+
+
+def build_prediction_fallback_rows(
+    driver_name: str,
+    race_label: str,
+    probability: float,
+    threshold: float,
+    predicted_podium: bool,
+    top_positive_shap: List[Dict[str, Any]],
+    top_negative_shap: List[Dict[str, Any]],
+    prerace_kg_facts: Dict[str, Any] | None = None,
+) -> List[Dict[str, Any]]:
+    """Build structured fallback rows for Prediction View when the LLM API is unavailable."""
+    verdict = "PODIUM (Top 3)" if predicted_podium else "Outside Top 3"
+    rows: List[Dict[str, Any]] = [
+        {
+            "Driver": driver_name,
+            "Race": race_label,
+            "Podium Probability": f"{probability:.1%}",
+            "Decision Threshold": f"{threshold:.1%}",
+            "Predicted Class": verdict,
+        }
+    ]
+    if top_positive_shap:
+        pos_items = [
+            f"{item['feature']}={item.get('raw_value')} ({float(item['shap_contribution']):+.4f})"
+            for item in top_positive_shap
+        ]
+        rows.append({"Top Positive SHAP Features (pushed estimate UP)": "; ".join(pos_items)})
+    if top_negative_shap:
+        neg_items = [
+            f"{item['feature']}={item.get('raw_value')} ({float(item['shap_contribution']):+.4f})"
+            for item in top_negative_shap
+        ]
+        rows.append({"Top Negative SHAP Features (pushed estimate DOWN)": "; ".join(neg_items)})
+    if prerace_kg_facts:
+        rows.append({"Strictly Pre-Race KG Facts": json.dumps(prerace_kg_facts, default=str)})
+    return rows
 
 FEW_SHOT_EXAMPLES = """
 ### Worked Examples
@@ -99,9 +377,11 @@ def build_prediction_explainer_prompt(
     task = (
         "### Task\n"
         "1. Explain the prediction in plain, fan-friendly English (1 short overview + brief breakdown).\n"
-        "2. Clearly name which features pushed the probability UP, which pushed it DOWN, and by roughly how much.\n"
-        "3. STRICT NON-CAUSAL RULE: Never say a feature 'causes', 'guarantees', 'makes', or 'leads to' a podium. "
-        "Instead say 'the model relies heavily on...', 'is strongly associated with...', or 'pushed the model's estimate up/down'.\n"
+        "2. Clearly name the supplied top SHAP features that pushed the probability UP and those that pushed it DOWN "
+        "(using plain F1 terms for each feature) and roughly how much they shifted the score.\n"
+        "3. STRICT NON-CAUSAL RULE: Never say a feature 'causes', 'caused', 'guarantees', 'forced', 'makes', "
+        "'ensures', or 'leads to' a podium. Instead say 'the model relies heavily on...', "
+        "'is strongly associated with...', or 'pushed the model's estimate up/down'.\n"
         "4. Incorporate the strictly pre-race Knowledge Graph facts if present.\n"
         "5. Do NOT invent any feature, number, or historical fact outside the Context."
     )

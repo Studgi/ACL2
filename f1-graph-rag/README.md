@@ -1,15 +1,16 @@
 # Formula 1 End-to-End Graph-RAG & Podium Prediction Assistant (Milestone 3)
 
-A Streamlit assistant that answers Formula 1 questions by retrieving from the **unchanged
+A Streamlit assistant styled in a crisp **retro Swiss-technical / vintage telemetry**
+interface that answers Formula 1 questions by retrieving from the **unchanged
 Milestone 2 Neo4j knowledge graph** and letting a language model phrase only what was
-retrieved, plus a second path that runs the **saved Milestone 1 podium model** and explains
-its prediction from live SHAP/LIME output.
+retrieved, plus a second view that runs the **saved Milestone 1 podium model** and explains
+its prediction from live SHAP and LIME output.
 
 **The language model never writes Cypher and never supplies a fact.** The graph and the
 model supply the facts; the language model supplies the prose.
 
-The full analytical report is **[`report/report.pdf`](report/report.pdf)** (8 pages),
-built from `report/report.tex`.
+The full analytical report is **[`report/report.pdf`](report/report.pdf)**, built from
+`report/report.tex`.
 
 ---
 
@@ -17,12 +18,12 @@ built from `report/report.tex`.
 
 | Component | Location | What it does |
 |---|---|---|
-| **1a/1b Preprocessing** | `src/nlu/` | Rule-based **and** neural (`all-MiniLM-L6-v2`) intent classifiers over 10 intents; CSV-backed entity extraction with compact aliases, ambiguity and missing-entity checks |
-| **2 Graph retrieval** | `src/graph/` | ~17 parameterised Cypher templates routed by intent; every one ends in an aggregation or `LIMIT` |
-| **3 LLM layer** | `src/llm/` | Persona/Context/Task prompt, zero-shot and few-shot, four models compared, `"API connection error"` fallback |
-| **4 Prediction** | `src/prediction/` | Milestone 1 feature builder + saved model bundle + SHAP and LIME |
-| **5 Session & UI** | `src/pipeline/`, `app.py` | Entity/intent cache for follow-ups, JSONL turn log, subgraph view, two-view Streamlit app |
-| **Evaluation** | `evaluation/` | Intent accuracy + confusion matrices, LLM comparison, qualitative rubric sheet |
+| **1a/1b Preprocessing** | `src/nlu/` | Rule-based **and** neural (`all-MiniLM-L6-v2`, `top_k=2` cosine mean over 10 seed phrasings/intent) intent classifiers over 10 intents; CSV-backed entity extraction with aliases, decade ranges, ambiguity and missing-entity checks |
+| **2 Graph retrieval** | `src/graph/` | ~17 parameterised Cypher templates routed by intent; every one ends in an aggregation or `LIMIT`; read-only Milestone 2 schema integrity check |
+| **3 LLM layer** | `src/llm/` | Persona/Context/Task prompt, zero-shot and few-shot, four Groq models compared, `"API connection error"` structured fallback for both Chat and Prediction views |
+| **4 Prediction & XAI** | `src/prediction/` | Milestone 1 feature builder + strict validation (range, type, cross-field checks) + saved model bundle (`joblib.load`, cached lookup table) + live SHAP & LIME plots with cross-method consensus |
+| **5 Session & Telemetry UI** | `src/pipeline/`, `app.py`, `.streamlit/config.toml` | Retro monochrome telemetry theme, entity/intent session cache, schematic pipeline stepper, side-by-side model agreement strip, monochrome subgraph view with legend/properties, demo buttons, presets, what-if delta, pre-race leakage audit stamp, JSONL turn log inspector |
+| **Evaluation & Tests** | `evaluation/`, `tests/` | Intent accuracy + confusion matrices (50-Q tuning & 30-Q held-out, `--compare-models`), LLM benchmark & 40-item qualitative rubric sheet (`--qual-sheet`, `--dry-run`, `--qual-csv`), offline `pytest` suite (`tests/test_milestone3.py`) & live Groq check (`tests/test_live_groq.py`) |
 
 ![architecture](report/figures/architecture.png)
 
@@ -50,26 +51,31 @@ The model, its `SimpleImputer + StandardScaler` pipeline, the explainer backgrou
 
 **3. Which questions are refused.** Anything outside Formula 1, and anything the graph
 cannot answer — salaries, weather, tyre compounds, helmet designs, paddock gossip, lap-level
-telemetry. Refusals execute no Cypher and show no retrieval trace. Manual prediction inputs
-that are missing or out of range are rejected without returning a probability. A name that
-matches more than one driver (for example *Verstappen* → Jos and Max) produces a
-clarifying question rather than a guess.
+telemetry. Refusals execute no Cypher and show no retrieval trace, while preserving the
+session entity cache. Empty Cypher results return a deterministic no-data message without
+calling the LLM. Manual prediction inputs that are missing, out of range, or logically
+inconsistent (`grid_position > field_size`, `reached_q3 = 1` with `reached_q2 = 0`, etc.)
+are rejected without returning a probability.
 
 ## What is deployed, and why
 
 | Choice | Deployed | Reason (measured; see the report) |
 |---|---|---|
-| Intent classifier | **Rule-based** | 43% vs 37% held-out accuracy, deterministic, and it refuses all out-of-scope questions where the calibrated neural one does not |
+| Intent classifier | **Rule-based** | Deterministic, 100% tuning / 43.3% held-out accuracy, and refuses all out-of-scope questions cleanly |
 | Language model | **Qwen 3.8 27B** | 1.00 correctness, 0.96 faithfulness, fastest, ~⅓ the output tokens |
 | Prompting | **Zero-shot** | Few-shot *reduced* faithfulness for 3 of 4 models and cost ~50% more input tokens |
 
 Models compared: GPT-OSS 120B, GPT-OSS 20B, Qwen 3.8 27B, ALLaM 2 7B — three families and
 four sizes, all on Groq's free tier.
 
-## Running it
+## Running it (Python 3.12 `.venv`)
 
-```bash
-pip install -r requirements.txt
+Use the project's **Python 3.12** virtual environment inside `f1-graph-rag/` (`.venv\Scripts\python.exe`
+on Windows):
+
+```powershell
+cd f1-graph-rag
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 **Neo4j.** Load the Milestone 2 graph first (`Create_kg.py` from Milestone 2). A local
@@ -82,36 +88,57 @@ docker run -d --name f1-kg -p 7474:7474 -p 7687:7687 \
 
 **Credentials** — both files are git-ignored and must be created locally:
 
-- `config.txt` — `URI=`, `USERNAME=`, `PASSWORD=` (an optional `DATABASE=` is honoured)
-- `.env` — `GROQ_API_KEY=...` (free key from <https://console.groq.com>)
+- `config.txt` (in `f1-graph-rag/` or repository root) — `URI=`, `USERNAME=`, `PASSWORD=` (optional `DATABASE=`)
+- `f1-graph-rag/.env` — `GROQ_API_KEY=...` (free key from <https://console.groq.com>)
 
-Without a key the app still runs: every answer falls back to a direct reading of the
-retrieved rows and reports `"API connection error"`.
+Without a key the app still runs: both Chat View and Prediction View fall back cleanly to
+a direct reading of the retrieved rows / prediction + SHAP summary and report strictly
+`"API connection error"`.
 
 **CSVs.** The nine Milestone 2 CSVs plus `driver_standings.csv` and
-`constructor_standings.csv` are read from `data/`, this directory, or the repository root —
+`constructor_standings.csv` are read from `data/`, `f1-graph-rag/`, or the repository root —
 whichever has them first.
 
-```bash
-python train_and_save_m1.py        # serialise the Milestone 1 bundle (run once)
-streamlit run app.py               # launch the assistant
+```powershell
+# 1. Serialise the Milestone 1 model bundle + precomputed lookup cache (run once)
+.\.venv\Scripts\python.exe train_and_save_m1.py
+
+# 2. Launch the retro telemetry Streamlit assistant
+.\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-**Evaluation and report:**
+## Evaluation, Tests & Report
 
-```bash
-python -m evaluation.eval_intents  # accuracy + confusion matrices, both classifiers
-python -m evaluation.eval_llms     # 4-model comparison, zero vs few-shot, rubric sheet
-python report/make_architecture.py # regenerate the architecture diagram
-cd report && pdflatex report.tex   # rebuild the PDF
+```powershell
+# Offline automated unit tests (no Neo4j or Groq key needed)
+.\.venv\Scripts\python.exe -m pytest tests/test_milestone3.py -v
+
+# Live Groq API & secret-hygiene verification (requires f1-graph-rag/.env)
+.\.venv\Scripts\python.exe tests/test_live_groq.py
+
+# Intent evaluation: 50-Q tuning & 30-Q held-out confusion matrices + embedding comparison
+.\.venv\Scripts\python.exe -m evaluation.eval_intents --compare-models
+
+# LLM benchmark (default: rule classifier, polite 2.0s Groq pacing + 429 retry)
+.\.venv\Scripts\python.exe -m evaluation.eval_llms
+
+# 40-item qualitative rubric sheet (4 distinct questions x 10 intents)
+.\.venv\Scripts\python.exe -m evaluation.eval_llms --qual-sheet --qual-csv evaluation/results/qual_sheet.csv
+.\.venv\Scripts\python.exe -m evaluation.eval_llms --qual-sheet --dry-run --qual-csv evaluation/results/qual_sheet_template.csv
+
+# Regenerate the monochrome schematic architecture diagram & rebuild PDF
+.\.venv\Scripts\python.exe report/make_architecture.py
+cd report; pdflatex report.tex; pdflatex report.tex
 ```
 
 ## Test sets
 
 - **50** labelled intent questions (5 per intent) in `evaluation/eval_intents.py`
 - **30** strictly held-out intent questions in `evaluation/heldout_intents.py`, written
-  after all tuning stopped — these give the honest accuracy
+  after all tuning stopped — never tuned against
 - **32** question-answering items in `evaluation/eval_llms.py`, covering ambiguous names,
   follow-ups, out-of-scope questions and empty results; gold facts are whatever the correct
   template returns at evaluation time, never hand-written
 - **6** driver-and-race explanation cases, with predicted podiums and non-podiums
+- **40** qualitative rubric items (4 distinct questions × 10 intents) with side-by-side
+  model outputs and hand-scoring columns for two raters

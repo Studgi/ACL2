@@ -96,10 +96,18 @@ def validate_manual_features(raw_inputs: Dict[str, Any]) -> Tuple[Optional[Dict[
     errors: List[str] = []
     cleaned: Dict[str, float] = {}
 
-    grid_is_missing = int(float(raw_inputs.get("grid_missing", 0) or 0)) == 1
-    quali_is_missing = int(float(raw_inputs.get("qualifying_missing", 0) or 0)) == 1
-    drv_st_missing = int(float(raw_inputs.get("driver_standing_missing", 0) or 0)) == 1
-    con_st_missing = int(float(raw_inputs.get("constructor_standing_missing", 0) or 0)) == 1
+    def _flag_is_one(raw_val: Any) -> bool:
+        try:
+            if raw_val is None or (isinstance(raw_val, str) and raw_val.strip() == ""):
+                return False
+            return float(raw_val) == 1.0
+        except (TypeError, ValueError):
+            return False
+
+    grid_is_missing = _flag_is_one(raw_inputs.get("grid_missing", 0))
+    quali_is_missing = _flag_is_one(raw_inputs.get("qualifying_missing", 0))
+    drv_st_missing = _flag_is_one(raw_inputs.get("driver_standing_missing", 0))
+    con_st_missing = _flag_is_one(raw_inputs.get("constructor_standing_missing", 0))
 
     # Conditional missingness: if user explicitly flags a block as missing (e.g. Round 1 opener
     # or pit-lane start), the corresponding numeric slot can be blank -> np.nan for the imputer.
@@ -141,6 +149,10 @@ def validate_manual_features(raw_inputs: Dict[str, Any]) -> Tuple[Optional[Dict[
             errors.append(f"'{spec.label}' must be a whole integer (got {val}).")
             continue
 
+        if spec.dtype == "bool" and num not in (0.0, 1.0):
+            errors.append(f"'{spec.label}' must be a binary flag 0 or 1 (got {val}).")
+            continue
+
         if num < spec.min_val or num > spec.max_val:
             errors.append(
                 f"'{spec.label}' = {num:g} is outside the valid range [{spec.min_val:g}, {spec.max_val:g}] {spec.unit}."
@@ -148,6 +160,38 @@ def validate_manual_features(raw_inputs: Dict[str, Any]) -> Tuple[Optional[Dict[
             continue
 
         cleaned[fname] = float(num)
+
+    # Logical cross-field checks (run on fields that parsed cleanly)
+    def _valid_num(name: str) -> Optional[float]:
+        val = cleaned.get(name)
+        if val is None or np.isnan(val):
+            return None
+        return float(val)
+
+    field_size = _valid_num("field_size")
+    grid_pos = _valid_num("grid_position")
+    quali_pos = _valid_num("qualifying_position")
+    if field_size is not None and grid_pos is not None and grid_pos > field_size:
+        errors.append(
+            f"'Starting Grid Position' ({grid_pos:g}) cannot exceed 'Race Field Size' ({field_size:g})."
+        )
+    if field_size is not None and quali_pos is not None and quali_pos > field_size:
+        errors.append(
+            f"'Qualifying Classification' ({quali_pos:g}) cannot exceed 'Race Field Size' ({field_size:g})."
+        )
+
+    reached_q2 = _valid_num("reached_q2")
+    reached_q3 = _valid_num("reached_q3")
+    if reached_q3 == 1.0 and reached_q2 == 0.0:
+        errors.append("'Reached Q3 (Top 10)' cannot be 1 when 'Reached Q2' is 0.")
+
+    quali_missing_val = _valid_num("qualifying_missing")
+    q1_obs_val = _valid_num("q1_gap_observed")
+    if quali_missing_val == 1.0:
+        if reached_q3 == 1.0 or reached_q2 == 1.0:
+            errors.append("'Qualifying Data Missing' cannot be 1 when 'Reached Q2' or 'Reached Q3' is 1.")
+        if q1_obs_val == 1.0:
+            errors.append("'Qualifying Data Missing' cannot be 1 when 'Q1 Time Observed' is 1.")
 
     if errors:
         return None, errors

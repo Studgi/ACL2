@@ -1,14 +1,12 @@
 """
-Generates the Milestone 3 system-architecture diagram.
+Generates the Milestone 3 system-architecture diagram in a crisp monochrome
+Swiss-technical / vintage telemetry schematic style.
 
     python report/make_architecture.py   ->   report/figures/architecture.png
 
 Shows the pipeline the brief asks for - preprocessing, retrieval, language
 model, interface - plus the separate prediction path, and makes clear that both
 paths are grounded by the same Milestone 2 graph.
-
-Layout note: box heights are derived from the line count and the font size
-converted into axes units, so text can never overflow its box.
 """
 from __future__ import annotations
 
@@ -17,173 +15,239 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+from matplotlib.patches import FancyArrowPatch, Rectangle
 
 OUT = Path(__file__).resolve().parent / "figures" / "architecture.png"
 
-FIG_W, FIG_H = 15.0, 9.4          # inches
+FIG_W, FIG_H = 15.2, 9.6          # inches
 PT_PER_IN = 72.0
-TITLE_PT, BODY_PT = 11.0, 8.3
-LEAD = 1.45                        # line height as a multiple of font size
+TITLE_PT, BODY_PT = 10.6, 8.2
+LEAD = 1.46
 
-# axes-unit helpers (axes span 0..1 over FIG_H inches vertically)
+
 def pt2y(pt: float) -> float:
     return (pt / PT_PER_IN) / FIG_H
 
-BODY_H = pt2y(BODY_PT * LEAD)      # one body line
+
+BODY_H = pt2y(BODY_PT * LEAD)
 TITLE_H = pt2y(TITLE_PT * LEAD)
 PAD_TOP, PAD_BOT = pt2y(9), pt2y(7)
 
-INK, MUTED = "#1A1A1A", "#6B6B6B"
-FACE = {
-    "input": "#E8EEF7", "nlu": "#CBDCF2", "retrieval": "#BBD9C8",
-    "llm": "#F3DEBF", "predict": "#E6D4EC", "ui": "#DCDCE4",
-    "store": "#EFEFEF", "refuse": "#F5D5D5",
-}
-EDGE = {
-    "input": "#7C98BF", "nlu": "#5C84BD", "retrieval": "#4F8E6C",
-    "llm": "#C09244", "predict": "#9A6FAE", "ui": "#8A8A99",
-    "store": "#9A9A9A", "refuse": "#C06A6A",
+PAPER = "#F7F7F5"
+INK = "#181818"
+GRAPHITE = "#5C5C5C"
+MUTED_BG = "#E6E6E2"
+WHITE = "#FFFFFF"
+STEEL = "#5E7291"
+RUST = "#B04A3A"
+
+# style -> (facecolor, edgecolor, textcolor, linewidth, shadow)
+STYLES = {
+    "input":     (WHITE,    INK,      INK,   2.0, True),
+    "core":      (INK,      INK,      WHITE, 2.0, True),
+    "secondary": (GRAPHITE, INK,      WHITE, 1.8, True),
+    "process":   (WHITE,    INK,      INK,   1.8, True),
+    "store":     (MUTED_BG, INK,      INK,   1.8, False),
+    "refuse":    (WHITE,    RUST,     RUST,  2.0, False),
+    "predict":   (WHITE,    STEEL,    INK,   2.0, True),
+    "ui":        (INK,      INK,      WHITE, 2.2, True),
 }
 
 
 def box_height(lines: int) -> float:
-    """Exact height needed for a title plus `lines` body lines."""
     return PAD_TOP + TITLE_H + pt2y(3) + lines * BODY_H + PAD_BOT
 
 
 def box(ax, x, y, w, title, lines, kind):
-    """Draw a box whose TOP edge is at y; returns (height, centre_x, bottom_y)."""
+    """Draw a sharp rectangular schematic block with optional hard-edge offset shadow."""
     h = box_height(len(lines))
     bottom = y - h
-    ax.add_patch(FancyBboxPatch(
-        (x, bottom), w, h, boxstyle="round,pad=0.004,rounding_size=0.012",
-        linewidth=1.5, edgecolor=EDGE[kind], facecolor=FACE[kind], zorder=2))
+    fc, ec, tc, lw, has_shadow = STYLES[kind]
+
+    if has_shadow:
+        ax.add_patch(Rectangle(
+            (x + 0.0045, bottom - 0.0055), w, h,
+            facecolor=INK if fc != INK else "#B8B8B2",
+            edgecolor="none",
+            zorder=1,
+        ))
+
+    ax.add_patch(Rectangle(
+        (x, bottom), w, h,
+        linewidth=lw, edgecolor=ec, facecolor=fc, zorder=2,
+    ))
+
     ty = y - PAD_TOP - TITLE_H * 0.78
-    ax.text(x + w / 2, ty, title, ha="center", va="center",
-            fontsize=TITLE_PT, fontweight="bold", color=INK, zorder=3)
+    ax.text(
+        x + w / 2, ty, title.upper(),
+        ha="center", va="center",
+        fontsize=TITLE_PT, fontweight="bold", fontfamily="monospace",
+        color=tc, zorder=3,
+    )
+    body_color = tc if tc == WHITE else (RUST if kind == "refuse" else INK)
     for i, line in enumerate(lines):
-        ax.text(x + w / 2, ty - TITLE_H * 0.5 - pt2y(3) - (i + 0.5) * BODY_H, line,
-                ha="center", va="center", fontsize=BODY_PT, color=INK, zorder=3)
+        ax.text(
+            x + w / 2,
+            ty - TITLE_H * 0.5 - pt2y(3) - (i + 0.5) * BODY_H,
+            line,
+            ha="center", va="center",
+            fontsize=BODY_PT, fontfamily="monospace",
+            color=body_color, zorder=3,
+        )
     return h, x + w / 2, bottom
 
 
-def arrow(ax, p1, p2, color, rad=0.0, lw=1.7, ls="-"):
+def ortho_arrow(ax, pts, color=INK, lw=1.7, ls="-"):
+    """Draw a crisp orthogonal polyline ending in a sharp arrowhead."""
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    if len(pts) > 2:
+        ax.plot(xs[:-1], ys[:-1], color=color, linewidth=lw, linestyle=ls, zorder=4, solid_capstyle="butt")
     ax.add_patch(FancyArrowPatch(
-        p1, p2, arrowstyle="-|>", mutation_scale=14, linewidth=lw, color=color,
-        linestyle=ls, zorder=4, connectionstyle=f"arc3,rad={rad}",
-        shrinkA=3, shrinkB=3))
+        pts[-2], pts[-1],
+        arrowstyle="-|>", mutation_scale=13,
+        linewidth=lw, color=color, linestyle=ls, zorder=4,
+        shrinkA=0, shrinkB=2,
+    ))
 
 
 def main() -> None:
     OUT.parent.mkdir(parents=True, exist_ok=True)
     fig, ax = plt.subplots(figsize=(FIG_W, FIG_H))
-    ax.set_xlim(0, 1); ax.set_ylim(0, 1); ax.axis("off")
-    fig.patch.set_facecolor("white")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.axis("off")
+    fig.patch.set_facecolor(PAPER)
+    ax.set_facecolor(PAPER)
 
-    ax.text(0.5, 0.985, "Formula 1 Graph-RAG Assistant — System Architecture",
-            ha="center", va="top", fontsize=15.5, fontweight="bold", color=INK)
-    ax.text(0.5, 0.950,
-            "The knowledge graph and the podium model supply every fact. "
-            "The language model only turns those facts into sentences.",
-            ha="center", va="top", fontsize=9.6, color=MUTED, style="italic")
+    # Inverted monochrome technical masthead strip
+    ax.add_patch(Rectangle((0.020, 0.935), 0.960, 0.052, facecolor=INK, edgecolor=INK, linewidth=2.0, zorder=2))
+    ax.text(
+        0.5, 0.968,
+        "F1 GRAPH-RAG // SYMBOLIC + STATISTICAL TELEMETRY ARCHITECTURE",
+        ha="center", va="center",
+        fontsize=13.5, fontweight="bold", fontfamily="monospace", color=WHITE, zorder=3,
+    )
+    ax.text(
+        0.5, 0.945,
+        "The Milestone 2 knowledge graph and Milestone 1 podium model supply every fact; the LLM supplies only prose.",
+        ha="center", va="center",
+        fontsize=8.6, style="italic", color="#D8D8D2", zorder=3,
+    )
 
-    TOP = 0.905
-    # ---------------- row 1: the question-answering pipeline -------------
-    h1, cx_in, b_in = box(ax, 0.020, TOP - 0.035, 0.165, "User message", [
-        '"How many wins did Hamilton', 'have at Silverstone', 'before 2020?"'], "input")
+    TOP = 0.895
+    # ---------------- Row 1: Symbolic Graph-RAG QA pipeline ---------------
+    h1, cx_in, b_in = box(ax, 0.020, TOP - 0.030, 0.170, "0  User Query", [
+        '"How many wins did', 'Hamilton have at', 'Silverstone pre-2020?"',
+    ], "input")
 
-    h2, cx_1a, b_1a = box(ax, 0.215, TOP, 0.215, "1a  Intent classification", [
-        "Rule-based: keywords +", "paraphrase patterns",
-        "Neural: MiniLM-L6-v2,", "min-score + margin",
-        "10 intents"], "nlu")
+    h2, cx_1a, b_1a = box(ax, 0.220, TOP, 0.215, "1a  Intent Classifier", [
+        "Rule-based (deployed)", "Neural: top-2 cosine",
+        "10 intents + follow-ups", "No sim-only OOD refusal",
+    ], "process")
 
-    h3, cx_rt, b_rt = box(ax, 0.470, TOP, 0.215, "2  Graph retrieval", [
-        "~17 parameterised Cypher", "templates, routed by intent",
-        "LIMIT or aggregation on each", "The LLM never writes Cypher"], "retrieval")
+    h3, cx_rt, b_rt = box(ax, 0.475, TOP, 0.220, "2  Graph Retrieval", [
+        "~17 parameterised Cypher", "templates by intent",
+        "Aggregation or LIMIT", "LLM never writes Cypher",
+    ], "core")
 
-    h4, cx_llm, b_llm = box(ax, 0.725, TOP, 0.215, "3  LLM layer", [
-        "Persona / Context / Task", "zero-shot and few-shot",
-        "4 models compared", 'fallback: row reading +', '"API connection error"'], "llm")
+    h4, cx_llm, b_llm = box(ax, 0.735, TOP, 0.220, "3  LLM Grounding", [
+        "Persona / Context / Task", "Zero-Shot (deployed)",
+        "4 Groq models compared", 'Fallback: "API connection', 'error" + row reading',
+    ], "core")
 
-    # ---------------- row 2: entities, graph store, log ------------------
-    R2 = b_1a - 0.045
-    h5, cx_1b, b_1b = box(ax, 0.215, R2, 0.215, "1b  Entity extraction", [
-        "driver / constructor / circuit", "race / season / year range",
-        "aliases + ambiguity checks", "session cache for follow-ups"], "nlu")
+    # ---------------- Row 2: Entities, Neo4j KG, JSONL Log ----------------
+    R2 = b_1a - 0.055
+    h5, cx_1b, b_1b = box(ax, 0.220, R2, 0.215, "1b  Entity & Cache", [
+        "CSV drivers/teams/tracks", "Decades + ambiguity ask",
+        "Session entity cache", "OOD preserves cache",
+    ], "process")
 
-    h6, cx_kg, b_kg = box(ax, 0.470, R2, 0.215, "Neo4j knowledge graph", [
-        "Milestone 2 schema, unchanged", "51,113 nodes",
-        "163,510 relationships"], "store")
+    h6, cx_kg, b_kg = box(ax, 0.475, R2, 0.220, "Neo4j Knowledge Graph", [
+        "Milestone 2 unchanged", "51,113 nodes · 9 labels",
+        "163,510 relationships", "Read-only schema check",
+    ], "secondary")
 
-    h7, cx_log, b_log = box(ax, 0.725, R2, 0.215, "Turn log (JSONL)", [
-        "message, intent, entities,", "template, Cypher, rows,",
-        "prompt, answer, model,", "latency, tokens"], "store")
+    h7, cx_log, b_log = box(ax, 0.735, R2, 0.220, "Turn Log (JSONL)", [
+        "intent, entities, Cypher", "rows, prompt, answer",
+        "model, latency, tokens", "sidebar log inspector",
+    ], "store")
 
-    # ---------------- out-of-scope branch --------------------------------
-    R3 = b_1b - 0.040
-    h8, cx_oos, b_oos = box(ax, 0.215, R3, 0.215, "Out of scope", [
-        "refusal, no retrieval trace,", "no Cypher executed"], "refuse")
+    # ---------------- Out-of-scope refusal branch -------------------------
+    R3 = b_1b - 0.045
+    h8, cx_oos, b_oos = box(ax, 0.220, R3, 0.215, "Out-of-Scope Refusal", [
+        "No Cypher executed", "No retrieval trace shown",
+    ], "refuse")
 
-    # ---------------- row 3: the prediction path -------------------------
-    R4 = 0.300
-    h9, cx_f, b_f = box(ax, 0.020, R4, 0.215, "4a  Pre-race features", [
-        "built from the Milestone 1 CSVs,", "not from the graph (standings",
-        "are not in the schema)", "same leakage rules: shift(1),",
-        "merge_asof exact matches off"], "predict")
+    # ---------------- Row 3: Statistical Podium Prediction Path -----------
+    R4 = 0.295
+    h9, cx_f, b_f = box(ax, 0.020, R4, 0.215, "4a  Pre-Race Features", [
+        "24 features from M1 CSVs", "shift(1) rolling form",
+        "merge_asof exact=False", "Strict input validation",
+    ], "predict")
 
-    h10, cx_m, b_m = box(ax, 0.258, R4, 0.200, "4b  Saved M1 model", [
-        "HistGradientBoosting +", "SimpleImputer + StandardScaler",
-        "loaded from .joblib, never refit", "threshold 0.809, from M1"], "predict")
+    h10, cx_m, b_m = box(ax, 0.262, R4, 0.205, "4b  Saved M1 Model", [
+        "HistGradientBoosting", "Imputer + StandardScaler",
+        "Loaded via joblib.load", "M1 threshold = 0.809",
+    ], "core")
 
-    h11, cx_e, b_e = box(ax, 0.481, R4, 0.200, "4c  Local explanation", [
-        "SHAP (TreeExplainer)", "LIME (tabular)",
-        "global SHAP from M1", "pre-race graph facts"], "predict")
+    h11, cx_e, b_e = box(ax, 0.494, R4, 0.205, "4c  Live XAI (SHAP+LIME)", [
+        "TreeExplainer SHAP", "Tabular LIME weights",
+        "SHAP ∩ LIME consensus", "Pre-race KG date guard",
+    ], "predict")
 
-    h12, cx_ep, b_ep = box(ax, 0.704, R4, 0.215, "Explanation prompt", [
-        "which features pushed up,", "which pushed down, by how much",
-        "no causal claims,", "nothing invented"], "llm")
+    h12, cx_ep, b_ep = box(ax, 0.726, R4, 0.229, "Explainer Prompt", [
+        "Plain F1 fan English", "UP / DOWN feature shifts",
+        "Strict non-causal rule", "Structured API fallback",
+    ], "secondary")
 
-    # ---------------- interface ------------------------------------------
+    # ---------------- Row 4: Streamlit Interface --------------------------
     R5 = min(b_f, b_m, b_e, b_ep) - 0.045
-    h13, cx_ui, b_ui = box(ax, 0.140, R5, 0.700, "5  Streamlit interface", [
-        "Chat view:  two-model comparison  |  retrieval trace  |  subgraph drawing + node/edge tables  |  entity cache",
-        "Prediction view:  validated feature form  |  probability + class  |  SHAP plot beside the written explanation"], "ui")
+    h13, cx_ui, b_ui = box(ax, 0.060, R5, 0.880, "5  Streamlit Telemetry Interface (2 Views)", [
+        "Chat View:  Model A vs B comparison  |  telemetry & numeric agreement  |  pipeline stepper  |  monochrome subgraph + tables",
+        "Prediction View:  presets & gray defaulted fields  |  P(podium) + delta  |  SHAP/LIME tabs + consensus  |  pre-race KG audit",
+    ], "ui")
 
-    # ---------------- arrows ----------------------------------------------
-    y1 = TOP - 0.035 - h1 / 2
-    arrow(ax, (0.185, y1), (0.215, TOP - h2 / 2), EDGE["input"])
-    arrow(ax, (cx_1a, b_1a), (cx_1a, R2), EDGE["nlu"])                      # 1a -> 1b
-    arrow(ax, (0.430, R2 - h5 * 0.35), (0.470, TOP - h3 * 0.72), EDGE["retrieval"], rad=-0.22)
-    arrow(ax, (cx_rt - 0.022, b_rt), (cx_kg - 0.022, R2), EDGE["retrieval"])  # retrieval -> graph
-    arrow(ax, (cx_kg + 0.022, R2), (cx_rt + 0.022, b_rt), EDGE["retrieval"])  # graph -> rows
-    arrow(ax, (0.685, TOP - h3 / 2), (0.725, TOP - h4 / 2), EDGE["llm"])
-    arrow(ax, (cx_1b, b_1b), (cx_1b, R3), EDGE["refuse"])
-    arrow(ax, (cx_llm, b_llm), (cx_log, R2), EDGE["store"], ls=":", lw=1.4)
-    # Route this down the right-hand margin so it does not cross 4c / the
-    # explanation prompt.
-    arrow(ax, (0.940, b_log), (0.843, R5), EDGE["ui"], rad=-0.32, lw=1.4)
+    # ---------------- Crisp Orthogonal Arrows -----------------------------
+    y_in = TOP - 0.030 - h1 / 2
+    ortho_arrow(ax, [(0.190, y_in), (0.220, y_in)], INK)                                  # 0 -> 1a
+    ortho_arrow(ax, [(cx_1a, b_1a), (cx_1a, R2)], INK)                                    # 1a -> 1b
+    ortho_arrow(ax, [(0.435, R2 - h5 * 0.40), (0.455, R2 - h5 * 0.40),
+                     (0.455, TOP - h3 * 0.55), (0.475, TOP - h3 * 0.55)], INK)            # 1b -> 2
+    ortho_arrow(ax, [(cx_rt - 0.025, b_rt), (cx_kg - 0.025, R2)], INK)                    # 2 -> KG
+    ortho_arrow(ax, [(cx_kg + 0.025, R2), (cx_rt + 0.025, b_rt)], INK)                    # KG -> 2
+    ax.text(cx_rt + 0.070, (b_rt + R2) / 2, "rows + subgraph", ha="center", va="center",
+            fontsize=7.6, style="italic", color=GRAPHITE)
 
-    # prediction branch off the classifier
-    arrow(ax, (0.215, R2 - h5 * 0.60), (0.128, R4), EDGE["predict"], rad=0.20)
-    ax.text(0.085, (R2 - h5 * 0.60 + R4) / 2 + 0.015, "podium-prediction\nintent",
-            ha="center", va="center", fontsize=8.2, color=EDGE["predict"], fontweight="bold")
-    arrow(ax, (0.235, R4 - h9 / 2), (0.258, R4 - h10 / 2), EDGE["predict"])
-    arrow(ax, (0.458, R4 - h10 / 2), (0.481, R4 - h11 / 2), EDGE["predict"])
-    arrow(ax, (0.681, R4 - h11 / 2), (0.704, R4 - h12 / 2), EDGE["predict"])
-    arrow(ax, (cx_ep, b_ep), (0.700, R5), EDGE["predict"], rad=0.08)
-    arrow(ax, (cx_m, b_m), (0.300, R5), EDGE["predict"])
+    ortho_arrow(ax, [(0.695, TOP - h3 / 2), (0.735, TOP - h3 / 2)], INK)                  # 2 -> 3
+    ortho_arrow(ax, [(cx_1b, b_1b), (cx_1b, R3)], RUST)                                   # 1b -> OOD
+    ortho_arrow(ax, [(cx_llm, b_llm), (cx_log, R2)], GRAPHITE, lw=1.4, ls=":")            # 3 -> log
+    ortho_arrow(ax, [(0.955, TOP - h4 * 0.55), (0.978, TOP - h4 * 0.55),
+                     (0.978, R5 - h13 * 0.35), (0.940, R5 - h13 * 0.35)], INK, lw=1.5)    # 3 -> UI
 
-    # the same graph grounds the explanation
-    arrow(ax, (cx_kg, b_kg), (cx_e, R4), EDGE["retrieval"], rad=0.16, ls="--", lw=1.4)
-    ax.text(0.625, (b_kg + R4) / 2, "pre-race facts,\nsame templates,\nraces strictly before",
-            ha="center", va="center", fontsize=7.8, color=EDGE["retrieval"], style="italic")
+    # Prediction branch off 1b -> 4a -> 4b -> 4c -> Explainer -> UI
+    ortho_arrow(ax, [(0.220, R2 - h5 * 0.55), (0.125, R2 - h5 * 0.55), (0.125, R4)], STEEL, lw=1.8)
+    ax.text(0.118, (R2 - h5 * 0.55 + R4) / 2, "podium_prediction\nintent",
+            ha="right", va="center", fontsize=7.8, style="italic", color=STEEL, fontweight="bold")
+    ortho_arrow(ax, [(0.235, R4 - h9 / 2), (0.262, R4 - h10 / 2)], STEEL, lw=1.7)
+    ortho_arrow(ax, [(0.467, R4 - h10 / 2), (0.494, R4 - h11 / 2)], STEEL, lw=1.7)
+    ortho_arrow(ax, [(0.699, R4 - h11 / 2), (0.726, R4 - h12 / 2)], STEEL, lw=1.7)
+    ortho_arrow(ax, [(cx_m, b_m), (cx_m, R5)], INK, lw=1.5)
+    ortho_arrow(ax, [(cx_ep, b_ep), (cx_ep, R5)], INK, lw=1.5)
 
-    ax.text(0.5, b_ui - 0.030,
-            "Solid: request flow.     Dashed: the same graph grounding the prediction explanation.     Dotted: logging.",
-            ha="center", va="top", fontsize=8.6, color=MUTED)
+    # Pre-race KG grounding into 4c (dashed steel line)
+    ortho_arrow(ax, [(cx_kg, b_kg), (cx_kg, R4)], STEEL, lw=1.6, ls="--")
+    ax.text(cx_kg + 0.012, (b_kg + R4) / 2,
+            "strictly pre-race KG facts\nWHERE r.date < date($raceDate)",
+            ha="left", va="center", fontsize=7.5, style="italic", color=STEEL)
 
-    fig.savefig(OUT, dpi=185, bbox_inches="tight", facecolor="white")
+    ax.text(
+        0.5, b_ui - 0.024,
+        "SOLID: PRIMARY PIPELINE FLOW   |   DASHED: PRE-RACE KG GROUNDING (NO LEAKAGE)   |   DOTTED: JSONL TELEMETRY LOGGING",
+        ha="center", va="top", fontsize=7.8, fontfamily="monospace", color=GRAPHITE,
+    )
+
+    fig.savefig(OUT, dpi=190, bbox_inches="tight", facecolor=PAPER)
     print(f"wrote {OUT}")
 
 

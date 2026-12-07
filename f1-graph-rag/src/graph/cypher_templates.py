@@ -88,6 +88,7 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
         MATCH (res)-[:FOR_CONSTRUCTOR]->(con:Constructor)
         WHERE ($startYear IS NULL OR s.year >= $startYear)
           AND ($endYear IS NULL OR s.year <= $endYear)
+          AND ($constructorId IS NULL OR con.constructorId = $constructorId)
         RETURN d.forename + ' ' + d.surname AS driver,
                collect(DISTINCT con.constructor_name) AS constructors,
                count(res) AS starts,
@@ -104,12 +105,13 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
               p3 = (res)-[:FOR_CONSTRUCTOR]->(con:Constructor)
         WHERE ($startYear IS NULL OR s.year >= $startYear)
           AND ($endYear IS NULL OR s.year <= $endYear)
+          AND ($constructorId IS NULL OR con.constructorId = $constructorId)
         RETURN p1, p2, p3 LIMIT 12
         """
         return SelectedTemplate(
             name="driver_performance_summary",
             cypher=cypher,
-            params={"driverId": driver_id, "startYear": start_year, "endYear": end_year},
+            params={"driverId": driver_id, "constructorId": constructor_id, "startYear": start_year, "endYear": end_year},
             graph_cypher=graph_cypher,
             scope_note="Grand Prix race results only (sprint points are not in Result nodes).",
         )
@@ -201,9 +203,12 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
         """
         graph_cypher = """
         MATCH p1 = (r1:Result)-[:BY_DRIVER]->(d1:Driver {driverId: $driver1Id}),
-              p2 = (r1)-[:FOR_RACE]->(r:Race)<-[:FOR_RACE]-(r2:Result)-[:BY_DRIVER]->(d2:Driver {driverId: $driver2Id})
+              p2 = (r1)-[:FOR_RACE]->(r:Race)<-[:FOR_RACE]-(r2:Result)-[:BY_DRIVER]->(d2:Driver {driverId: $driver2Id}),
+              (r1)-[:FOR_CONSTRUCTOR]->(c1:Constructor),
+              (r2)-[:FOR_CONSTRUCTOR]->(c2:Constructor)
         WHERE ($startYear IS NULL OR r.year >= $startYear)
           AND ($endYear IS NULL OR r.year <= $endYear)
+          AND ($constructorId IS NULL OR (c1.constructorId = $constructorId AND c2.constructorId = $constructorId))
         RETURN p1, p2 LIMIT 10
         """
         return SelectedTemplate(
@@ -458,14 +463,20 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
         # switching and transferred all route here.
         if start_year and end_year and start_year != end_year and re.search(r"\b(chang|switch|mov|transfer)", q):
             cypher = """
-            MATCH (res1:Result)-[:BY_DRIVER]->(d:Driver),
-                  (res1)-[:FOR_CONSTRUCTOR]->(c1:Constructor),
-                  (res1)-[:FOR_RACE]->(:Race)-[:IN_SEASON]->(:Season {year: $year1})
-            MATCH (res2:Result)-[:BY_DRIVER]->(d),
-                  (res2)-[:FOR_CONSTRUCTOR]->(c2:Constructor),
-                  (res2)-[:FOR_RACE]->(:Race)-[:IN_SEASON]->(:Season {year: $year2})
-            WHERE c1.constructorId <> c2.constructorId
-            RETURN DISTINCT d.forename + ' ' + d.surname AS driver,
+            MATCH (res:Result)-[:BY_DRIVER]->(d:Driver),
+                  (res)-[:FOR_CONSTRUCTOR]->(c:Constructor),
+                  (res)-[:FOR_RACE]->(:Race)-[:IN_SEASON]->(s:Season)
+            WHERE s.year IN [$year1, $year2]
+            WITH d, s.year AS yr, c, count(res) AS entries
+            ORDER BY entries DESC, c.constructorId ASC
+            WITH d, yr, collect(c)[0] AS primary_con
+            WITH d, collect({yr: yr, con: primary_con}) AS seasons
+            WHERE size(seasons) = 2
+            WITH d,
+                 head([x IN seasons WHERE x.yr = $year1 | x.con]) AS c1,
+                 head([x IN seasons WHERE x.yr = $year2 | x.con]) AS c2
+            WHERE c1 IS NOT NULL AND c2 IS NOT NULL AND c1.constructorId <> c2.constructorId
+            RETURN d.forename + ' ' + d.surname AS driver,
                    c1.constructor_name AS old_team,
                    c2.constructor_name AS new_team,
                    $year1 AS from_season,
@@ -474,13 +485,26 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
             LIMIT 25
             """
             graph_cypher = """
-            MATCH p1 = (res1:Result)-[:BY_DRIVER]->(d:Driver),
-                  p2 = (res1)-[:FOR_CONSTRUCTOR]->(c1:Constructor),
+            MATCH (res:Result)-[:BY_DRIVER]->(d:Driver),
+                  (res)-[:FOR_CONSTRUCTOR]->(c:Constructor),
+                  (res)-[:FOR_RACE]->(:Race)-[:IN_SEASON]->(s:Season)
+            WHERE s.year IN [$year1, $year2]
+            WITH d, s.year AS yr, c, count(res) AS entries
+            ORDER BY entries DESC, c.constructorId ASC
+            WITH d, yr, collect(c)[0] AS primary_con
+            WITH d, collect({yr: yr, con: primary_con}) AS seasons
+            WHERE size(seasons) = 2
+            WITH d,
+                 head([x IN seasons WHERE x.yr = $year1 | x.con]) AS c1,
+                 head([x IN seasons WHERE x.yr = $year2 | x.con]) AS c2
+            WHERE c1 IS NOT NULL AND c2 IS NOT NULL AND c1.constructorId <> c2.constructorId
+            WITH d, c1, c2 LIMIT 8
+            MATCH p1 = (res1:Result)-[:BY_DRIVER]->(d),
+                  p2 = (res1)-[:FOR_CONSTRUCTOR]->(c1),
                   (res1)-[:FOR_RACE]->(:Race)-[:IN_SEASON]->(:Season {year: $year1})
             MATCH p3 = (res2:Result)-[:BY_DRIVER]->(d),
-                  p4 = (res2)-[:FOR_CONSTRUCTOR]->(c2:Constructor),
+                  p4 = (res2)-[:FOR_CONSTRUCTOR]->(c2),
                   (res2)-[:FOR_RACE]->(:Race)-[:IN_SEASON]->(:Season {year: $year2})
-            WHERE c1.constructorId <> c2.constructorId
             RETURN p1, p2, p3, p4 LIMIT 8
             """
             return SelectedTemplate(
@@ -488,21 +512,25 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
                 cypher=cypher,
                 params={"year1": start_year, "year2": end_year},
                 graph_cypher=graph_cypher,
-                scope_note="Drivers who started at least one Grand Prix for different constructors in the two seasons.",
+                scope_note="Drivers whose primary constructor (most Grand Prix entries in each season) changed between the two seasons.",
             )
 
         if re.search(r"\b(how\s+many\s+races|calendar|schedule)\b", q):
             cypher = """
-            MATCH (r:Race)-[:IN_SEASON]->(s:Season {year: $season})
+            MATCH (r:Race)-[:IN_SEASON]->(s:Season)
+            WHERE ($season IS NULL OR s.year = $season)
+              AND ($startYear IS NULL OR s.year >= $startYear)
+              AND ($endYear IS NULL OR s.year <= $endYear)
             MATCH (r)-[:AT_CIRCUIT]->(c:Circuit)
-            RETURN s.year AS season,
+            RETURN min(s.year) AS from_season,
+                   max(s.year) AS to_season,
                    count(r) AS total_races,
                    collect(r.name)[0..25] AS races
             """
             return SelectedTemplate(
                 name="season_race_count",
                 cypher=cypher,
-                params={"season": season},
+                params={"season": season, "startYear": start_year, "endYear": end_year},
             )
 
         if constructor_id is not None and season is not None:
@@ -524,12 +552,16 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
                 params={"constructorId": constructor_id, "season": season},
             )
 
-        # Default: Championship points leaders for a season
+        # Default: Championship points leaders for a season or year range
         cypher = """
-        MATCH (res:Result)-[:FOR_RACE]->(r:Race)-[:IN_SEASON]->(s:Season {year: $season}),
+        MATCH (res:Result)-[:FOR_RACE]->(r:Race)-[:IN_SEASON]->(s:Season),
               (res)-[:BY_DRIVER]->(d:Driver),
               (res)-[:FOR_CONSTRUCTOR]->(con:Constructor)
-        RETURN s.year AS season,
+        WHERE ($season IS NULL OR s.year = $season)
+          AND ($startYear IS NULL OR s.year >= $startYear)
+          AND ($endYear IS NULL OR s.year <= $endYear)
+        RETURN min(s.year) AS from_season,
+               max(s.year) AS to_season,
                d.forename + ' ' + d.surname AS driver,
                collect(DISTINCT con.constructor_name) AS teams,
                round(sum(res.points), 2) AS total_points,
@@ -540,7 +572,7 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
         return SelectedTemplate(
             name="season_points_leaders",
             cypher=cypher,
-            params={"season": season},
+            params={"season": season, "startYear": start_year, "endYear": end_year},
             scope_note="Sum of Grand Prix points from Result nodes (excludes sprint race points from 2021+).",
         )
 
@@ -549,13 +581,14 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
     #    constructor, season, or specific race)
     # ------------------------------------------------------------------
     if intent == "retirements_reliability":
-        if race_name and season:
+        if (race_name or circuit_id is not None) and season:
             cypher = """
-            MATCH (res:Result)-[:FOR_RACE]->(r:Race {year: $season}),
+            MATCH (res:Result)-[:FOR_RACE]->(r:Race {year: $season})-[:AT_CIRCUIT]->(c:Circuit),
                   (res)-[:BY_DRIVER]->(d:Driver),
                   (res)-[:FOR_CONSTRUCTOR]->(con:Constructor),
                   (res)-[:HAS_STATUS]->(st:Status)
-            WHERE toLower(r.name) = toLower($raceName)
+            WHERE ($raceName IS NULL OR toLower(r.name) = toLower($raceName))
+              AND ($circuitId IS NULL OR c.circuitId = $circuitId)
               AND NOT (st.status = 'Finished' OR st.status STARTS WITH '+')
             RETURN r.year AS season,
                    r.name AS grand_prix,
@@ -567,17 +600,18 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
             LIMIT 20
             """
             graph_cypher = """
-            MATCH p1 = (res:Result)-[:FOR_RACE]->(r:Race {year: $season}),
+            MATCH p1 = (res:Result)-[:FOR_RACE]->(r:Race {year: $season})-[:AT_CIRCUIT]->(c:Circuit),
                   p2 = (res)-[:BY_DRIVER]->(d:Driver),
                   p3 = (res)-[:HAS_STATUS]->(st:Status)
-            WHERE toLower(r.name) = toLower($raceName)
+            WHERE ($raceName IS NULL OR toLower(r.name) = toLower($raceName))
+              AND ($circuitId IS NULL OR c.circuitId = $circuitId)
               AND NOT (st.status = 'Finished' OR st.status STARTS WITH '+')
             RETURN p1, p2, p3 LIMIT 10
             """
             return SelectedTemplate(
                 name="race_retirements",
                 cypher=cypher,
-                params={"season": season, "raceName": race_name},
+                params={"season": season, "raceName": race_name, "circuitId": circuit_id},
                 graph_cypher=graph_cypher,
                 scope_note="All non-classified entries in the race (excludes 'Finished' and '+N Lap(s)').",
             )

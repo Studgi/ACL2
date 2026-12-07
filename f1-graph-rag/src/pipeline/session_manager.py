@@ -1,63 +1,202 @@
 # src/pipeline/session_manager.py
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from src.nlu.entity_extractor import ExtractionResult
 from src.nlu.intents import INTENT_SPECS
 
+PRONOUN_REF_RE = re.compile(r"\b(he|his|him|they|their|them|there)\b", re.I)
+
 
 @dataclass
 class SessionCache:
     last_intent: Optional[str] = None
     entities: Dict[str, Any] = field(default_factory=dict)
-    pending_clarification: Optional[Dict[str, Any]] = None  # {"type": "ambiguity"|"missing", "slot": ..., "candidates": ..., "intent": ..., "question": ...}
+    pending_clarification: Optional[Dict[str, Any]] = None
 
-    def update_from_turn(self, intent: str, extraction: ExtractionResult, is_followup: bool) -> Dict[str, Any]:
+    def update_from_turn(
+        self,
+        intent: str,
+        extraction: ExtractionResult,
+        is_followup: bool,
+        user_text: str = "",
+    ) -> Dict[str, Any]:
         """
         Merge newly extracted entities into the session cache.
-        - Out-of-scope questions do NOT clear the cache.
-        - Follow-ups reuse the cache and overwrite only newly supplied slots.
+        - Out-of-scope questions do NOT clear or modify the cache.
+        - Follow-ups (or turns containing pronouns like he/his/they/there) reuse the
+          prior cache and overwrite only newly supplied slots (clearing conflicting
+          temporal or location slots).
+        - New standalone questions start fresh from extraction.entities so unrelated
+          prior filters (e.g., circuit=Silverstone) do not poison the new query;
+          only a missing *required* slot is inherited from prior cache if needed.
         """
         if intent == "out_of_scope":
             return dict(self.entities)
 
+        prior_entities = dict(self.entities)
         self.last_intent = intent
-        merged = dict(self.entities) if is_followup else dict(self.entities)
 
-        # If a new single season is named, clear stale year range (and vice versa)
-        if "season" in extraction.entities:
-            merged.pop("start_year", None)
-            merged.pop("end_year", None)
-        elif "start_year" in extraction.entities:
-            merged.pop("season", None)
+        has_pronoun = bool(user_text and PRONOUN_REF_RE.search(user_text))
+        reuse_prior = is_followup or has_pronoun
 
-        # Replace only the slots mentioned in this turn
-        for slot, val in extraction.entities.items():
-            merged[slot] = val
+        if reuse_prior:
+            merged = dict(prior_entities)
+            # Clear conflicting temporal/location slots when replaced
+            if "season" in extraction.entities:
+                merged.pop("start_year", None)
+                merged.pop("end_year", None)
+                merged.pop("year_qualifier", None)
+            elif "start_year" in extraction.entities:
+                merged.pop("season", None)
+                if "year_qualifier" not in extraction.entities:
+                    merged.pop("year_qualifier", None)
+
+            if "race_name" in extraction.entities and "circuit" not in extraction.entities:
+                merged.pop("circuit", None)
+            elif "circuit" in extraction.entities and "race_name" not in extraction.entities:
+                merged.pop("race_name", None)
+
+            for slot, val in extraction.entities.items():
+                merged[slot] = val
+        else:
+            # Standalone turn: start strictly from newly extracted entities
+            merged = dict(extraction.entities)
+
+            # Only inherit a missing *required* slot from prior cache if the new turn
+            # would otherwise be missing its required entity group.
+            if prior_entities and self.check_missing_entities(intent, merged) is not None:
+                spec = INTENT_SPECS.get(intent)
+                if spec:
+                    for group in spec.required_entity_groups:
+                        missing_keys: List[str] = []
+                        can_satisfy = True
+                        for slot in group:
+                            if slot == "race":
+                                if "race_name" not in merged:
+                                    if "race_name" in prior_entities:
+                                        missing_keys.append("race_name")
+                                    else:
+                                        can_satisfy = False
+                            elif slot == "year_range":
+                                if not ("start_year" in merged and "end_year" in merged):
+                                    if "start_year" in prior_entities and "end_year" in prior_entities:
+                                        missing_keys.extend(["start_year", "end_year"])
+                                    else:
+                                        can_satisfy = False
+                            else:
+                                if slot not in merged:
+                                    if slot in prior_entities:
+                                        missing_keys.append(slot)
+                                    else:
+                                        can_satisfy = False
+                        if can_satisfy and missing_keys:
+                            for k in missing_keys:
+                                merged[k] = prior_entities[k]
+                            break
 
         self.entities = merged
         return dict(self.entities)
 
+    def set_pending_ambiguity(
+        self,
+        slot: str,
+        candidates: List[Dict[str, Any]],
+        intent: str,
+        original_question: str,
+        extraction: ExtractionResult,
+        is_followup: bool = False,
+    ) -> None:
+        """Store full turn context while awaiting user disambiguation."""
+        remaining = {k: v for k, v in extraction.ambiguities.items() if k != slot}
+        self.pending_clarification = {
+            "type": "ambiguity",
+            "slot": slot,
+            "candidates": candidates,
+            "intent": intent,
+            "original_question": original_question,
+            "extracted_entities": dict(extraction.entities),
+            "pre_race_overrides": dict(extraction.pre_race_overrides),
+            "is_followup": is_followup,
+            "remaining_ambiguities": remaining,
+        }
+
     def try_resolve_clarification(self, user_reply: str) -> Optional[Dict[str, Any]]:
-        """If awaiting disambiguation (e.g. 'Michael' for 'Schumacher'), resolve it."""
+        """
+        If awaiting disambiguation (e.g. 'Michael' for 'Schumacher'), resolve it while
+        preserving extracted entities (e.g. season=2004) and pre-race overrides.
+        If the user abandons the clarification with an unrelated message, clear
+        pending_clarification and return None so normal turn processing proceeds.
+        """
         if not self.pending_clarification:
             return None
         pending = self.pending_clarification
         if pending["type"] == "ambiguity":
             reply_low = user_reply.strip().lower()
-            for cand in pending["candidates"]:
-                label = cand.get("full_name") or cand.get("circuit_name", "")
-                if reply_low in label.lower():
-                    self.entities[pending["slot"]] = cand
-                    self.pending_clarification = None
+            reply_tokens = [t for t in re.findall(r"[a-z0-9]+", reply_low) if len(t) >= 2]
+            matched_cand: Optional[Dict[str, Any]] = None
+            if reply_low:
+                for cand in pending["candidates"]:
+                    label = (cand.get("full_name") or cand.get("circuit_name", "")).lower()
+                    if reply_low in label:
+                        matched_cand = cand
+                        break
+                    # Also match if user typed e.g. "Michael Schumacher" or a distinct forename token
+                    if reply_tokens and all(re.search(rf"\b{re.escape(tok)}\b", label) for tok in reply_tokens):
+                        matched_cand = cand
+                        break
+
+            if matched_cand is not None:
+                extracted_entities = dict(pending.get("extracted_entities", {}))
+                extracted_entities[pending["slot"]] = matched_cand
+                pre_race_overrides = dict(pending.get("pre_race_overrides", {}))
+                remaining = dict(pending.get("remaining_ambiguities", {}))
+
+                # If a second slot was also ambiguous (e.g. "Compare Schumacher and Verstappen"),
+                # advance to the next ambiguity while retaining the first resolved slot.
+                if remaining:
+                    next_slot, next_cands = next(iter(remaining.items()))
+                    self.pending_clarification = {
+                        **pending,
+                        "slot": next_slot,
+                        "candidates": next_cands,
+                        "extracted_entities": extracted_entities,
+                        "remaining_ambiguities": {k: v for k, v in remaining.items() if k != next_slot},
+                    }
                     return {
-                        "resolved": True,
+                        "resolved": False,
+                        "needs_more_clarification": True,
+                        "slot": next_slot,
+                        "candidates": next_cands,
                         "intent": pending["intent"],
                         "question": pending["original_question"],
-                        "entities": dict(self.entities),
                     }
+
+                resolved_ext = ExtractionResult(
+                    entities=extracted_entities,
+                    ambiguities={},
+                    pre_race_overrides=pre_race_overrides,
+                )
+                active_entities = self.update_from_turn(
+                    pending["intent"],
+                    resolved_ext,
+                    is_followup=bool(pending.get("is_followup", False)),
+                    user_text=pending["original_question"],
+                )
+                self.pending_clarification = None
+                return {
+                    "resolved": True,
+                    "intent": pending["intent"],
+                    "question": pending["original_question"],
+                    "entities": active_entities,
+                    "pre_race_overrides": pre_race_overrides,
+                }
+
+        # User abandoned clarification with an unrelated reply/question -> clear pending state
+        self.pending_clarification = None
         return None
 
     def check_missing_entities(self, intent: str, active_entities: Dict[str, Any]) -> Optional[str]:
