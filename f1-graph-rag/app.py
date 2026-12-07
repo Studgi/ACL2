@@ -420,10 +420,14 @@ div[data-testid="stColumn"]:has(.trio-sticky-anchor) {
 }
 .trio-sticky-perch {
     width: 100%;
-    max-width: 200px;
+    max-width: 210px;
     display: flex;
     justify-content: center;
     padding-bottom: 0px;
+}
+.trio-sprite-wrap img {
+    image-rendering: pixelated !important;
+    image-rendering: crisp-edges !important;
 }
 div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] .trio-sticky-anchor) > div[data-testid="stColumn"]:nth-child(1) {
     border-right: 1px solid var(--rule);
@@ -708,7 +712,7 @@ def _render_trio_rail(
     talk_briefly: bool = False,
     blush_question: bool = False,
     pip: str | None = None,
-    height_px: int = 168,
+    height_px: int = 176,
 ) -> None:
     """Render the single sticky Trio companion on the right side (idle + random hello, brief talk, blush '?', or RPG '...')."""
     idle_path = trio_assets.get("idle") or trio_assets.get("clean")
@@ -743,7 +747,7 @@ def _render_trio_rail(
             show_tooltip=False,
             talk_briefly_path=talk_path if talk_briefly else None,
             rpg_thinking=False,
-            random_greeting=True,
+            idle_checkin=True,
         )
     slot.markdown(
         clean_html(f"""
@@ -1029,7 +1033,7 @@ if st.session_state.active_view == "Chat Assistant":
             st.markdown(
                 clean_html("""
 <div class="ed-hero-sub" style="text-align:center; margin: 8px auto 16px auto; max-width: 720px;">
-Drag the divider across Morning City &amp; Night City. Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–2024) or the saved Milestone 1 podium model (τ = 0.809).
+Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–2024) or the saved Milestone 1 podium model (τ = 0.809).
 </div>
 """),
                 unsafe_allow_html=True,
@@ -1060,7 +1064,7 @@ Drag the divider across Morning City &amp; Night City. Every fact comes from the
                 talk_briefly=just_replied and not is_q_blush,
                 blush_question=is_q_blush,
                 pip=None,
-                height_px=168,
+                height_px=176,
             )
 
         with chat_col:
@@ -1144,7 +1148,7 @@ Drag the divider across Morning City &amp; Night City. Every fact comes from the
         if trio_rail_slot is not None:
             if live_user_slot is not None:
                 live_user_slot.markdown(user_bubble_html, unsafe_allow_html=True)
-            _render_trio_rail(trio_rail_slot, generating=True, height_px=168)
+            _render_trio_rail(trio_rail_slot, generating=True, height_px=176)
         else:
             # First turn: clear landing hero first so there is STILL only ONE Trio on screen!
             if hero_slot is not None:
@@ -1158,7 +1162,7 @@ Drag the divider across Morning City &amp; Night City. Every fact comes from the
                     with gen_left:
                         st.markdown(user_bubble_html, unsafe_allow_html=True)
                     with gen_right:
-                        _render_trio_rail(st.empty(), generating=True, height_px=168)
+                        _render_trio_rail(st.empty(), generating=True, height_px=176)
 
     typed_input = st.chat_input("Ask about F1 drivers, teams, circuits, pit stops, or 'Predict Norris at the 2024 Miami Grand Prix'...")
     queued_input = st.session_state.queued_chat_input
@@ -1298,7 +1302,7 @@ else:
             generating=False,
             talk_briefly=False,
             pip="apple",
-            height_px=160,
+            height_px=164,
         )
 
     with v2_main_col:
@@ -1436,7 +1440,7 @@ div.element-container:has(.defaulted-tag) + div.element-container div[data-basew
                 st.error("**Input Validation Failed — No probability returned:**\n\n" + "\n".join(f"- {e}" for e in validation_errors))
             else:
                 assert cleaned_features is not None
-                _render_trio_rail(v2_trio_slot, generating=True, pip="apple", height_px=160)
+                _render_trio_rail(v2_trio_slot, generating=True, pip="apple", height_px=164)
 
                 prior_out = st.session_state.pred_output
                 st.session_state.pred_prev_prob = prior_out.probability if prior_out is not None else None
@@ -1515,7 +1519,7 @@ div.element-container:has(.defaulted-tag) + div.element-container div[data-basew
                         "output_tokens": llm_exp.output_tokens,
                     },
                 )
-                _render_trio_rail(v2_trio_slot, generating=False, talk_briefly=True, pip="apple", height_px=160)
+                _render_trio_rail(v2_trio_slot, generating=False, talk_briefly=True, pip="apple", height_px=164)
 
         # Display Prediction Metrics + Dual XAI Tabs + Consensus Ledger + Pre-Race Leakage Audit
         if st.session_state.pred_output is not None:

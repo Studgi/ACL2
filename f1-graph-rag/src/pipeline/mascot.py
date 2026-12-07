@@ -139,8 +139,23 @@ def _rgba_to_gif_frame(frame: Image.Image) -> Image.Image:
     return pal_img
 
 
-def _save_pixel_gif(frames: List[Image.Image], out_path: Path, durations_ms: List[int]) -> None:
-    p_frames = [_rgba_to_gif_frame(f) for f in frames]
+GIF_PIXEL_SCALE = 5
+
+
+def _save_pixel_gif(
+    frames: List[Image.Image],
+    out_path: Path,
+    durations_ms: List[int],
+    scale: int = GIF_PIXEL_SCALE,
+) -> None:
+    """Save crisp pixel-art RGBA frames as a transparent looping GIF upscaled `scale`x nearest-neighbor."""
+    scaled = [
+        f.convert("RGBA").resize((f.width * scale, f.height * scale), Image.Resampling.NEAREST)
+        if scale > 1
+        else f.convert("RGBA")
+        for f in frames
+    ]
+    p_frames = [_rgba_to_gif_frame(f) for f in scaled]
     p_frames[0].save(
         out_path,
         save_all=True,
@@ -734,8 +749,19 @@ user-select: none;
 }
 .trio-sprite-wrap {
 position: relative;
-display: inline-block;
+display: block;
 line-height: 0;
+flex-shrink: 0;
+}
+div[data-testid="stMarkdownContainer"] .trio-sprite-wrap img,
+.trio-sprite-wrap img {
+width: 100% !important;
+height: 100% !important;
+max-width: none !important;
+max-height: none !important;
+object-fit: contain !important;
+image-rendering: pixelated !important;
+image-rendering: crisp-edges !important;
 }
 .trio-sprite-img {
 position: relative;
@@ -843,14 +869,14 @@ letter-spacing: 0.02em;
 color: #181818;
 white-space: nowrap;
 }
-@keyframes trio-random-hello {
-0%, 78% { opacity: 0; transform: translateY(4px); }
-81%, 96% { opacity: 1; transform: translateY(0px); }
-100% { opacity: 0; transform: translateY(4px); }
+@keyframes trio-idle-checkin {
+0%, 2% { opacity: 0; transform: translateY(4px); }
+4%, 15% { opacity: 1; transform: translateY(0px); }
+18%, 100% { opacity: 0; transform: translateY(4px); }
 }
-.trio-rpg-random-hello {
+.trio-rpg-idle-checkin {
 opacity: 0;
-animation: trio-random-hello 22s steps(3, end) infinite;
+animation: trio-idle-checkin 45s steps(3, end) 35s infinite;
 }
 .trio-cloak-overlay {
 position: absolute;
@@ -1003,17 +1029,21 @@ def trio_html_widget(
     talk_briefly_path: Optional[Path] = None,
     rpg_thinking: bool = False,
     rpg_question: bool = False,
-    random_greeting: bool = False,
+    idle_checkin: bool = False,
+    greeting_once: bool = False,
 ) -> str:
     """
     Render Trio (no background watermark so he scales large and crisp) with
     wavy animated cape overlay, optional brief talk-then-idle CSS swap,
-    RPG bouncing-dots bubble, RPG '?' question bubble, or spontaneous
-    'Hi, I am Trio!' RPG greeting bubble.
+    RPG bouncing-dots bubble, RPG '?' question bubble, one-time greeting,
+    or long-idle 'Any more questions?' check-in bubble.
     """
     data_uri = _img_data_uri(asset_path)
     scout_on = force_cloak or (night_auto and is_scout_watch_night())
     cls = "trio-stage trio-scout-active" if scout_on else "trio-stage"
+
+    h_px = int(height_px)
+    w_px = int(round(h_px * (49.0 / 48.0)))
 
     if cloak_path is not None:
         resolved_cloak = cloak_path
@@ -1023,14 +1053,20 @@ def trio_html_widget(
     cloak_markup = ""
     if resolved_cloak.exists():
         cloak_uri = _img_data_uri(resolved_cloak)
-        cloak_markup = f"<img class='trio-cloak-overlay' src='{cloak_uri}' alt='' />"
+        cloak_markup = (
+            f"<img class='trio-cloak-overlay' src='{cloak_uri}' width='{w_px}' height='{h_px}' alt='' "
+            f"style='width:{w_px}px !important; height:{h_px}px !important; max-width:none !important;' />"
+        )
 
     base_img_cls = "trio-sprite-img"
     brief_talk_markup = ""
     if talk_briefly_path is not None and talk_briefly_path.exists() and not rpg_thinking and not rpg_question:
         talk_uri = _img_data_uri(talk_briefly_path)
         base_img_cls = "trio-sprite-img trio-idle-delayed"
-        brief_talk_markup = f"<img class='trio-talk-brief' src='{talk_uri}' alt='' />"
+        brief_talk_markup = (
+            f"<img class='trio-talk-brief' src='{talk_uri}' width='{w_px}' height='{h_px}' alt='' "
+            f"style='width:{w_px}px !important; height:{h_px}px !important; max-width:none !important;' />"
+        )
 
     pip_html = ""
     if pip == "apple":
@@ -1051,11 +1087,17 @@ def trio_html_widget(
             "<span class='rpg-q-mark'>?</span>"
             "</div>"
         )
-    elif random_greeting:
-        delay_s = random.choice([-17.5, -15.0, -11.0, -7.0, -3.5])
+    elif greeting_once:
         rpg_html = (
-            f"<div class='trio-rpg-bubble trio-rpg-random-hello' style='animation-delay:{delay_s:.1f}s;' aria-label='Greeting'>"
+            "<div class='trio-rpg-bubble' aria-label='Greeting'>"
             "<span class='rpg-hello-text'>Hi, I am Trio!</span>"
+            "</div>"
+        )
+    elif idle_checkin:
+        # Quiet after every answer; only checks in after 35s of inactivity
+        rpg_html = (
+            "<div class='trio-rpg-bubble trio-rpg-idle-checkin' aria-label='Idle check-in'>"
+            "<span class='rpg-hello-text'>Any more questions?</span>"
             "</div>"
         )
 
@@ -1063,8 +1105,8 @@ def trio_html_widget(
 <div class="trio-rpg-stack">
 {rpg_html}
 <div class="{cls}" title="Trio">
-<div class="trio-sprite-wrap" style="height:{int(height_px)}px;">
-<img class="{base_img_cls}" src="{data_uri}" alt="Trio mascot" style="height:{int(height_px)}px; width:auto;" />
+<div class="trio-sprite-wrap" style="width:{w_px}px !important; height:{h_px}px !important;">
+<img class="{base_img_cls}" src="{data_uri}" width="{w_px}" height="{h_px}" alt="Trio mascot" style="width:{w_px}px !important; height:{h_px}px !important; max-width:none !important;" />
 {brief_talk_markup}
 {cloak_markup}
 </div>
@@ -1112,7 +1154,7 @@ def render_mistral_slider_hero_html(
     border: 1px solid #D6D6D0;
     border-bottom: 1px solid #181818;
     overflow: hidden;
-    cursor: ew-resize;
+    cursor: default;
     --split: {split}%;
   }}
   .scene-layer {{
@@ -1198,13 +1240,14 @@ def render_mistral_slider_hero_html(
   }}
   .hero-trio-wrap {{
     position: relative;
-    height: 196px;
+    width: 204px;
+    height: 200px;
     line-height: 0;
     flex-shrink: 0;
   }}
   .hero-trio-base {{
-    height: 196px;
-    width: auto;
+    width: 204px;
+    height: 200px;
     display: block;
     image-rendering: pixelated;
     image-rendering: crisp-edges;
@@ -1217,46 +1260,15 @@ def render_mistral_slider_hero_html(
     image-rendering: pixelated;
     image-rendering: crisp-edges;
   }}
-  .corner-tag {{
-    position: absolute;
-    top: 10px;
-    z-index: 4;
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 10px;
-    letter-spacing: 0.08em;
-    padding: 3px 7px;
-    pointer-events: none;
-  }}
-  .tag-left  {{ left: 12px;  color: #181818; background: rgba(247,247,245,0.82); border: 1px solid #181818; }}
-  .tag-right {{ right: 12px; color: #F7F7F5; background: rgba(17,19,28,0.82);   border: 1px solid #F7F7F5; }}
   .split-bar {{
     position: absolute;
     top: 0;
     bottom: 0;
     left: var(--split);
-    width: 2px;
-    background: #181818;
+    width: 1px;
+    background: rgba(24,24,24,0.35);
     z-index: 6;
-    transform: translateX(-1px);
     pointer-events: none;
-  }}
-  .split-knob {{
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: 34px;
-    height: 26px;
-    background: #F7F7F5;
-    border: 2px solid #181818;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 11px;
-    font-weight: 600;
-    color: #181818;
-    letter-spacing: 1px;
   }}
   .hero-hello-bubble {{
     position: absolute;
@@ -1274,7 +1286,7 @@ def render_mistral_slider_hero_html(
     color: #181818;
     white-space: nowrap;
     opacity: 0;
-    animation: hero-hi 18s steps(3, end) 2.5s infinite;
+    animation: hero-hi-once 4.5s steps(3, end) 1.4s 1 forwards;
   }}
   .hero-hello-bubble::before {{
     content: "";
@@ -1288,19 +1300,18 @@ def render_mistral_slider_hero_html(
     border-bottom: 2px solid #181818;
     transform: rotate(45deg);
   }}
-  @keyframes hero-hi {{
-    0%, 76% {{ opacity: 0; }}
-    79%, 96% {{ opacity: 1; }}
+  @keyframes hero-hi-once {{
+    0% {{ opacity: 0; }}
+    12%, 85% {{ opacity: 1; }}
     100% {{ opacity: 0; }}
   }}
 </style>
 </head>
 <body>
-<div class="slider-shell" id="heroSlider" role="slider" aria-label="Slide between Morning City and Night City" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{split}">
+<div class="slider-shell" id="heroSlider" aria-label="Morning and Night City scene">
   <div class="scene-layer scene-morning">
     {MORNING_CITY_BG_SVG}
     <div class="pixel-grid-overlay"></div>
-    <span class="corner-tag tag-left">MORNING CITY</span>
     <div class="hero-copy">
       <div class="hero-kicker">{kicker}</div>
       <div class="hero-title">{headline_line1}<br/>{headline_line2}</div>
@@ -1317,7 +1328,6 @@ def render_mistral_slider_hero_html(
   <div class="scene-layer scene-night">
     {NIGHT_CITY_BG_SVG}
     <div class="pixel-grid-overlay"></div>
-    <span class="corner-tag tag-right">NIGHT CITY</span>
     <div class="hero-copy">
       <div class="hero-kicker">{kicker}</div>
       <div class="hero-title">{headline_line1}<br/>{headline_line2}</div>
@@ -1332,23 +1342,40 @@ def render_mistral_slider_hero_html(
     </div>
   </div>
 
-  <div class="split-bar" id="splitBar"><div class="split-knob">&#9664;&#9654;</div></div>
+  <div class="split-bar" id="splitBar"></div>
 </div>
 <script>
 (function() {{
   const el = document.getElementById('heroSlider');
-  let dragging = false;
-  function setSplit(clientX) {{
+  let target = {split};
+  let current = {split};
+  let rafId = null;
+
+  function render() {{
+    const diff = target - current;
+    if (Math.abs(diff) < 0.08) {{
+      current = target;
+      el.style.setProperty('--split', current.toFixed(2) + '%');
+      rafId = null;
+      return;
+    }}
+    current += diff * 0.24;
+    el.style.setProperty('--split', current.toFixed(2) + '%');
+    rafId = requestAnimationFrame(render);
+  }}
+
+  function setFromClientX(clientX) {{
     const rect = el.getBoundingClientRect();
     let pct = ((clientX - rect.left) / rect.width) * 100;
-    pct = Math.max(0, Math.min(100, pct));
-    el.style.setProperty('--split', pct.toFixed(2) + '%');
-    el.setAttribute('aria-valuenow', Math.round(pct));
+    target = Math.max(0, Math.min(100, pct));
+    if (!rafId) rafId = requestAnimationFrame(render);
   }}
-  el.addEventListener('pointerdown', (e) => {{ dragging = true; el.setPointerCapture(e.pointerId); setSplit(e.clientX); }});
-  el.addEventListener('pointermove', (e) => {{ if (dragging) setSplit(e.clientX); }});
-  el.addEventListener('pointerup',   () => {{ dragging = false; }});
-  el.addEventListener('pointercancel', () => {{ dragging = false; }});
+
+  el.addEventListener('pointermove', (e) => setFromClientX(e.clientX));
+  el.addEventListener('mousemove',   (e) => setFromClientX(e.clientX));
+  el.addEventListener('touchmove',   (e) => {{
+    if (e.touches && e.touches.length) setFromClientX(e.touches[0].clientX);
+  }}, {{ passive: true }});
 }})();
 </script>
 </body>
@@ -1400,7 +1427,7 @@ def generate_trio_preview_html(assets_dir: Path, out_html: Path) -> Path:
     import html as _html
     slider_srcdoc = _html.escape(slider_doc, quote=True)
 
-    idle_box = trio_html_widget(paths["idle"], height_px=168, force_cloak=False, night_auto=False, random_greeting=True)
+    idle_box = trio_html_widget(paths["idle"], height_px=168, force_cloak=False, night_auto=False, greeting_once=True)
     talk_box = trio_html_widget(paths["talk"], height_px=168, force_cloak=False, night_auto=False, rpg_thinking=True)
     blush_box = trio_html_widget(paths["blush"], height_px=168, force_cloak=False, night_auto=False, rpg_question=True)
 
