@@ -13,6 +13,9 @@ from src.nlu.entity_extractor import CIRCUIT_ALIASES, CONSTRUCTOR_ALIASES
 from src.nlu.intents import ALL_INTENTS, INTENT_SPECS
 
 
+VALID_INTENTS = frozenset(ALL_INTENTS)
+
+
 @dataclass
 class IntentResult:
     intent: str
@@ -22,6 +25,7 @@ class IntentResult:
     needs_rephrase: bool = False
     is_followup: bool = False
     reason: str = ""
+    latency_ms: float = 0.0
 
 
 # Short follow-up patterns that carry no new intent of their own
@@ -437,4 +441,134 @@ class EmbeddingIntentClassifier:
             second_best_intent=second_intent,
             second_best_score=second_score,
             reason=f"Embedding match (score={best_score:.2f}, margin={margin:.2f}).",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Approach 3: Prompted LLM Intent Classifier (Milestone 3 Section 1.a)
+# ---------------------------------------------------------------------------
+
+def build_llm_intent_system_prompt() -> str:
+    """
+    Build the deterministic system prompt listing all 10 exact intent labels
+    from INTENT_SPECS, each intent's short description, 4 example phrasings,
+    and the explicit 'unsure' fallback token.
+    """
+    lines: List[str] = [
+        "You are an exact Formula 1 intent classifier for a Neo4j Knowledge Graph assistant (1950-2024).",
+        "Classify the user's message into EXACTLY ONE of the following 10 intent labels, or return `unsure` if the message is genuinely ambiguous between intents:",
+        "",
+    ]
+    for intent_name in ALL_INTENTS:
+        spec = INTENT_SPECS[intent_name]
+        lines.append(f"- {spec.name}: {spec.description}")
+        examples = " | ".join(f'"{ex}"' for ex in spec.example_phrasings[:4])
+        lines.append(f"  Examples: {examples}")
+    lines.extend(
+        [
+            "- unsure: Use ONLY when the user's message is too vague or ambiguous to assign to a single intent above.",
+            "",
+            "OUTPUT RULES (STRICT):",
+            "1. Output ONLY the exact single intent label string from the list above (or `unsure`).",
+            "2. Do NOT output punctuation, quotes, markdown, backticks, or any explanation.",
+        ]
+    )
+    return "\n".join(lines)
+
+
+class LLMIntentClassifier:
+    """
+    Structured-prompt LLM intent classifier (Milestone 3 Section 1.a).
+    Uses a fast Groq LLM at temperature=0.0, max_tokens=32 and enforces the
+    strict refusal/rephrase rule: API errors, 'unsure', or any non-exact label
+    sets needs_rephrase=True so the assistant asks the user to rephrase.
+    """
+
+    def __init__(
+        self,
+        llm_client: Any = None,
+        model_cfg: Any = None,
+        model_id: str = "qwen/qwen3.8-27b",
+        temperature: float = 0.0,
+        max_tokens: int = 32,
+    ) -> None:
+        from config import ModelConfig, load_settings
+        from src.llm.llm_client import LLMClient
+
+        self.llm_client = llm_client if llm_client is not None else LLMClient()
+        if model_cfg is not None:
+            self.model_cfg = model_cfg
+        else:
+            settings = load_settings()
+            self.model_cfg = settings.models.get(
+                model_id,
+                ModelConfig(
+                    model_id=model_id,
+                    display_name=model_id,
+                    provider="groq",
+                    base_url="https://api.groq.com/openai/v1",
+                    api_key_env="GROQ_API_KEY",
+                ),
+            )
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+        self._system_prompt = build_llm_intent_system_prompt()
+
+    def build_messages(self, text: str) -> List[Dict[str, str]]:
+        return [
+            {"role": "system", "content": self._system_prompt},
+            {"role": "user", "content": f"User message: {text.strip()}\nIntent label:"},
+        ]
+
+    def classify(
+        self,
+        text: str,
+        cached_intent: Optional[str] = None,
+        extracted_entities: Optional[Dict[str, Any]] = None,
+    ) -> IntentResult:
+        # 1. Reuse cached intent on implicit follow-ups without burning an API call
+        if is_implicit_followup(text, cached_intent, extracted_entities=extracted_entities):
+            return IntentResult(
+                intent=cached_intent,  # type: ignore[arg-type]
+                confidence=1.0,
+                is_followup=True,
+                reason="Implicit follow-up kept cached intent (no LLM call).",
+                latency_ms=0.0,
+            )
+
+        messages = self.build_messages(text)
+        resp = self.llm_client.generate(
+            self.model_cfg,
+            messages,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+        )
+
+        # 2. Strict Section 1.a rule: API failure -> ask user to rephrase rather than guessing
+        if resp.error_banner or resp.used_fallback:
+            return IntentResult(
+                intent="uncertain",
+                confidence=0.0,
+                needs_rephrase=True,
+                reason=f"LLM intent API failure ({resp.error_banner or 'fallback'}); ask user to rephrase.",
+                latency_ms=resp.latency_ms,
+            )
+
+        # 3. Clean whitespace/quotes/backticks and require exact match in VALID_INTENTS
+        cleaned = (resp.answer or "").strip().strip("`'\" \t\r\n").lower()
+        if cleaned == "unsure" or cleaned not in VALID_INTENTS:
+            return IntentResult(
+                intent="uncertain",
+                confidence=0.0,
+                needs_rephrase=True,
+                reason=f"LLM returned '{cleaned or '<empty>'}' (unsure/invalid); ask user to rephrase.",
+                latency_ms=resp.latency_ms,
+            )
+
+        return IntentResult(
+            intent=cleaned,
+            confidence=1.0,
+            needs_rephrase=False,
+            reason=f"LLM exact intent match ({self.model_cfg.model_id}, {resp.latency_ms:.0f} ms).",
+            latency_ms=resp.latency_ms,
         )

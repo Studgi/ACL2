@@ -9,10 +9,17 @@ Prints accuracy and full confusion matrices for both classifiers on both sets (S
 from __future__ import annotations
 
 import argparse
+import os
+import time
 from typing import List, Optional, Sequence, Tuple
 
+from config import load_settings
 from evaluation.heldout_intents import HELDOUT_INTENT_SET
-from src.nlu.intent_classifiers import EmbeddingIntentClassifier, RuleBasedIntentClassifier
+from src.nlu.intent_classifiers import (
+    EmbeddingIntentClassifier,
+    LLMIntentClassifier,
+    RuleBasedIntentClassifier,
+)
 from src.nlu.intents import ALL_INTENTS
 
 # 50 labelled tuning-set evaluation questions (5 per intent across all 10 intents)
@@ -121,6 +128,8 @@ def evaluate_dataset(
     dataset: Sequence[Tuple[str, str]],
     rule_clf: RuleBasedIntentClassifier,
     neural_clf: Optional[EmbeddingIntentClassifier],
+    llm_clf: Optional[LLMIntentClassifier] = None,
+    llm_delay: float = 2.1,
 ) -> None:
     y_true = [label for _, label in dataset]
     y_rule = [rule_clf.classify(q).intent for q, _ in dataset]
@@ -143,17 +152,41 @@ def evaluate_dataset(
         y_neural = None
         print("Neural Embedding Accuracy: [skipped — install sentence-transformers & numpy to run]")
 
+    y_llm: Optional[List[str]] = None
+    llm_latencies: List[float] = []
+    if llm_clf is not None:
+        y_llm = []
+        for idx, (q, _) in enumerate(dataset):
+            res = llm_clf.classify(q)
+            y_llm.append("uncertain" if res.needs_rephrase else res.intent)
+            if res.latency_ms > 0:
+                llm_latencies.append(res.latency_ms)
+            if llm_delay > 0 and idx < len(dataset) - 1:
+                time.sleep(llm_delay)
+        llm_acc = compute_accuracy(y_true, y_llm)
+        mean_lat = sum(llm_latencies) / len(llm_latencies) if llm_latencies else 0.0
+        n_unc = sum(1 for p in y_llm if p == "uncertain")
+        print(
+            f"LLM Intent Accuracy      : {llm_acc:.2%} "
+            f"({sum(t == p for t, p in zip(y_true, y_llm))}/{len(y_true)}) "
+            f"| Mean Latency: {mean_lat:.1f} ms | Uncertain/Rephrase: {n_unc}"
+        )
+
     print(f"\n=== Rule-Based Confusion Matrix ({name}) ===")
     print(format_confusion_matrix(y_true, y_rule, ALL_INTENTS))
 
+    labels_with_unc = ALL_INTENTS + ["uncertain"]
     if y_neural is not None:
-        labels_with_unc = ALL_INTENTS + ["uncertain"]
         print(f"\n=== Neural Embedding Confusion Matrix ({name}) ===")
         print(format_confusion_matrix(y_true, y_neural, labels_with_unc))
 
+    if y_llm is not None:
+        print(f"\n=== LLM Intent Confusion Matrix ({name}) ===")
+        print(format_confusion_matrix(y_true, y_llm, labels_with_unc))
+
 
 def main(argv: Optional[List[str]] = None) -> None:
-    parser = argparse.ArgumentParser(description="Evaluate Rule-Based and Neural intent classifiers.")
+    parser = argparse.ArgumentParser(description="Evaluate Rule-Based, Neural, and LLM intent classifiers.")
     parser.add_argument(
         "--rule-only",
         action="store_true",
@@ -176,6 +209,23 @@ def main(argv: Optional[List[str]] = None) -> None:
         action="store_true",
         help="Compare all-MiniLM-L6-v2 vs all-mpnet-base-v2 (and top_k=1 vs top_k=2).",
     )
+    parser.add_argument(
+        "--include-llm",
+        action="store_true",
+        help="Also evaluate LLMIntentClassifier live against Groq (requires GROQ_API_KEY).",
+    )
+    parser.add_argument(
+        "--llm-model",
+        type=str,
+        default="qwen/qwen3.8-27b",
+        help="Groq model ID for LLMIntentClassifier (default: qwen/qwen3.8-27b).",
+    )
+    parser.add_argument(
+        "--llm-delay",
+        type=float,
+        default=2.1,
+        help="Delay in seconds between LLM classification calls to stay under Groq 30 RPM cap (default: 2.1).",
+    )
     args = parser.parse_args(argv)
 
     rule_clf = RuleBasedIntentClassifier()
@@ -186,8 +236,34 @@ def main(argv: Optional[List[str]] = None) -> None:
         except ModuleNotFoundError as exc:
             print(f"[Notice] Skipping Neural Embedding classifier ({exc}).")
 
-    evaluate_dataset("Tuning Set (EVAL_INTENT_SET)", EVAL_INTENT_SET, rule_clf, neural_clf)
-    evaluate_dataset("Strictly Held-Out Set (HELDOUT_INTENT_SET)", HELDOUT_INTENT_SET, rule_clf, neural_clf)
+    llm_clf: Optional[LLMIntentClassifier] = None
+    if args.include_llm:
+        settings = load_settings()
+        if os.getenv("GROQ_API_KEY", "").strip():
+            model_cfg = settings.models.get(args.llm_model)
+            llm_clf = LLMIntentClassifier(model_cfg=model_cfg, model_id=args.llm_model)
+            print(f"[LLM] Evaluating LLMIntentClassifier ({llm_clf.model_cfg.model_id}, delay={args.llm_delay}s)...")
+        else:
+            print("[Notice] Skipping LLMIntentClassifier — GROQ_API_KEY is not configured.")
+
+    evaluate_dataset(
+        "Tuning Set (EVAL_INTENT_SET)",
+        EVAL_INTENT_SET,
+        rule_clf,
+        neural_clf,
+        llm_clf=llm_clf,
+        llm_delay=args.llm_delay,
+    )
+    if llm_clf is not None and args.llm_delay > 0:
+        time.sleep(args.llm_delay)
+    evaluate_dataset(
+        "Strictly Held-Out Set (HELDOUT_INTENT_SET)",
+        HELDOUT_INTENT_SET,
+        rule_clf,
+        neural_clf,
+        llm_clf=llm_clf,
+        llm_delay=args.llm_delay,
+    )
 
     if args.compare_models and not args.rule_only:
         print("\n==================== Embedding Model & top_k Comparison ====================")

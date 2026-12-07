@@ -239,7 +239,7 @@ from evaluation.eval_llms import (
     summarize_qa_records,
 )
 from evaluation.heldout_intents import HELDOUT_INTENT_SET
-from src.llm.llm_client import LLMClient
+from src.llm.llm_client import LLMClient, LLMResponse
 from src.llm.prompts import (
     PREDICTION_FALLBACK_SCOPE_NOTE,
     build_grounded_qa_prompt,
@@ -250,7 +250,9 @@ from src.llm.prompts import (
 from src.nlu.entity_extractor import EntityExtractor
 from src.nlu.intent_classifiers import (
     EmbeddingIntentClassifier,
+    LLMIntentClassifier,
     RuleBasedIntentClassifier,
+    build_llm_intent_system_prompt,
     is_implicit_followup,
 )
 from src.nlu.intents import ALL_INTENTS, INTENT_SPECS
@@ -630,6 +632,53 @@ def test_xai_consensus_agreement() -> None:
     assert cons["k"] == 3
     assert cons["agree_count"] == 2
     assert set(cons["shared_features"]) == {"grid_position", "driver_form_podium_rate"}
+
+
+def test_llm_intent_classifier_strict_rephrase_and_followup() -> None:
+    sys_prompt = build_llm_intent_system_prompt()
+    for intent in ALL_INTENTS:
+        assert intent in sys_prompt
+        assert INTENT_SPECS[intent].description in sys_prompt
+    assert "unsure" in sys_prompt
+
+    class _StubLLM:
+        def __init__(self, responses):
+            self._responses = list(responses)
+            self.calls = 0
+
+        def generate(self, model_cfg, messages, **kwargs):
+            self.calls += 1
+            return self._responses.pop(0)
+
+    stub = _StubLLM([
+        LLMResponse("qwen/qwen3.8-27b", "  `driver_performance` \n", None, 210.0, 400, 3, False),
+        LLMResponse("qwen/qwen3.8-27b", "unsure", None, 180.0, 400, 2, False),
+        LLMResponse("qwen/qwen3.8-27b", "not_a_real_intent", None, 190.0, 400, 4, False),
+        LLMResponse("qwen/qwen3.8-27b", "Direct reading...", "API connection error", 0.0, 0, 0, True),
+    ])
+    clf = LLMIntentClassifier(llm_client=stub)
+
+    # 1. Implicit follow-up must reuse cached_intent WITHOUT calling the LLM
+    r_fu = clf.classify("And in 2020?", cached_intent="driver_performance")
+    assert r_fu.intent == "driver_performance" and r_fu.is_followup is True and r_fu.needs_rephrase is False
+    assert stub.calls == 0
+
+    # 2. Exact valid label (with backticks/whitespace stripped) succeeds
+    r_ok = clf.classify("How many wins did Hamilton have at Silverstone?")
+    assert r_ok.intent == "driver_performance" and r_ok.needs_rephrase is False and r_ok.latency_ms == 210.0
+
+    # 3. 'unsure' -> needs_rephrase=True
+    r_unsure = clf.classify("Tell me something about F1")
+    assert r_unsure.needs_rephrase is True and r_unsure.intent == "uncertain"
+
+    # 4. Invalid / hallucinated label -> needs_rephrase=True
+    r_bad = clf.classify("Random text")
+    assert r_bad.needs_rephrase is True and r_bad.intent == "uncertain"
+
+    # 5. API error / fallback -> needs_rephrase=True
+    r_err = clf.classify("How many poles did Senna take?")
+    assert r_err.needs_rephrase is True and r_err.intent == "uncertain"
+    assert stub.calls == 4
 
 
 if __name__ == "__main__":

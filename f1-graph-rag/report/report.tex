@@ -148,12 +148,16 @@ and \code{Result}$\rightarrow$\code{Race}$\rightarrow$\code{Season}), more than 
 multiple entities (head-to-head takes two drivers and a constructor), and six of the ten
 are new relative to the five Milestone 2 verification queries.
 
-\section{Intent classification: the two approaches compared}
+\section{Intent classification: three approaches compared}
 
-Two classifiers were built over the same ten labels: a rule-based one (weighted keyword
-and paraphrase patterns) and a neural one (sentence embeddings from
-\code{all-MiniLM-L6-v2}, nearest intent by cosine similarity, with a minimum score and a
-top-two margin below which the user is asked to rephrase).
+Three classifiers were built over the same ten labels: a rule-based one (weighted keyword
+and paraphrase patterns), a neural one (sentence embeddings from \code{all-MiniLM-L6-v2}
+and \code{all-mpnet-base-v2}, nearest intent by top-$k$ mean cosine similarity with a
+minimum score and top-two margin below which the user is asked to rephrase), and a
+prompted LLM classifier (\code{LLMIntentClassifier} using \code{qwen/qwen3.8-27b} at
+\code{temperature=0.0}, \code{max\_tokens=32}, given all ten exact labels, descriptions,
+four example phrasings per intent, and an explicit \code{unsure} token; any API error,
+\code{unsure} response, or non-exact label sets \code{needs\_rephrase=True}).
 
 \subsection{Why this section reports two different accuracies}
 
@@ -177,20 +181,26 @@ it. Those are the honest numbers, and they are much lower.
 & \textbf{Tuning set (50 Q)} & \textbf{Held-out set (30 Q)}\\
 \midrule
 Rule-based, before improvement & 56\,\% & ---\\
-Rule-based, after improvement  & \textbf{100.0\,\%} \nb{(in-sample)} & 43.3\,\% \nb{(13/30; 3/3 OOD)}\\
+Rule-based, after improvement  & \textbf{100.0\,\%} \nb{(in-sample; $<$1\,ms)} & 43.3\,\% \nb{(13/30; 3/3 OOD)}\\
 \addlinespace
 Neural (\code{all-MiniLM-L6-v2}, before calibration) & 46\,\% & ---\\
 Neural (\code{all-MiniLM-L6-v2}, \code{top\_k=1}, 10 seeds) & 66.0\,\% & 40.0\,\% \nb{(12/30)}\\
 Neural (\code{all-MiniLM-L6-v2}, \code{top\_k=2}, 10 seeds) & 80.0\,\% & 46.7\,\% \nb{(14/30)}\\
 Neural (\code{all-mpnet-base-v2}, \code{top\_k=1}, 10 seeds) & 84.0\,\% & 60.0\,\% \nb{(18/30)}\\
-Neural (\code{all-mpnet-base-v2}, \code{top\_k=2}, 10 seeds) & \textbf{90.0\,\%} & \textbf{63.3\,\%} \nb{(19/30)}\\
+Neural (\code{all-mpnet-base-v2}, \code{top\_k=2}, 10 seeds) & 90.0\,\% & 63.3\,\% \nb{(19/30)}\\
+\addlinespace
+LLM (\code{qwen/qwen3.8-27b}, temp\,=\,0, 4 ex./intent) & 96.0\,\% \nb{(48/50; 5/5 OOD; 1{,}870\,ms)} & \textbf{96.7\,\%} \nb{(29/30; 3/3 OOD; 3{,}044\,ms)}\\
 \bottomrule
 \end{tabular}
-\caption{Intent accuracy measured by \code{python -m evaluation.eval\_intents --compare-models}.
-Expanding general F1 seed phrasings from 5 to 10 per intent (without touching
-\code{heldout\_intents.py}), averaging top-2 cosine similarities (\code{top\_k=2}), and
-comparing \code{all-mpnet-base-v2} lifted held-out neural accuracy to 63.3\,\%. The
-in-sample rule-based column is reported for transparency, not as a performance claim.}
+\caption{Intent accuracy measured by \code{python -m evaluation.eval\_intents --include-llm}
+and \code{--compare-models}. Expanding general F1 seed phrasings from 5 to 10 per intent
+(without touching \code{heldout\_intents.py}), averaging top-2 cosine similarities
+(\code{top\_k=2}), and comparing \code{all-mpnet-base-v2} lifted held-out neural accuracy
+to 63.3\,\%. Adding \code{LLMIntentClassifier} (\code{qwen/qwen3.8-27b}) lifted strictly
+held-out accuracy to \textbf{96.7\,\%} (29/30) with 3/3 unseen out-of-scope refusal, at
+the cost of an API round-trip (1{,}869.6\,ms mean on the 50-question set; 3{,}043.6\,ms on
+the 30-question held-out set). The in-sample rule-based column is reported for
+transparency, not as a performance claim.}
 \end{table}
 
 \subsection{What the confusion matrices show}
@@ -283,6 +293,35 @@ confusion matrix measured on the strictly held-out 30-question set
 \code{python -m evaluation.eval\_intents --model sentence-transformers/all-mpnet-base-v2 --top-k 2}.}
 \end{table}
 
+\begin{table}[htbp]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{@{}lccccccccccc@{}}
+\toprule
+\textbf{True $\downarrow$ / Pred $\rightarrow$} & \textbf{DP} & \textbf{CP} & \textbf{H2H} & \textbf{RCF} & \textbf{QG} & \textbf{PS} & \textbf{SH} & \textbf{RR} & \textbf{PP} & \textbf{OOD} & \textbf{Unc}\\
+\midrule
+Driver perf.\ (DP)        & \textbf{3} & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0\\
+Constructor perf.\ (CP)   & 1 & \textbf{2} & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0\\
+Head-to-head (H2H)        & 0 & 0 & \textbf{3} & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0\\
+Race/circuit facts (RCF)  & 0 & 0 & 0 & \textbf{3} & 0 & 0 & 0 & 0 & 0 & 0 & 0\\
+Qualifying/grid (QG)      & 0 & 0 & 0 & 0 & \textbf{3} & 0 & 0 & 0 & 0 & 0 & 0\\
+Pit stops (PS)            & 0 & 0 & 0 & 0 & 0 & \textbf{3} & 0 & 0 & 0 & 0 & 0\\
+Season history (SH)       & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{3} & 0 & 0 & 0 & 0\\
+Retirements (RR)          & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{3} & 0 & 0 & 0\\
+Podium pred.\ (PP)        & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{3} & 0 & 0\\
+Out of scope (OOD)        & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{3} & 0\\
+\bottomrule
+\end{tabular}
+\caption{Prompted LLM (\code{LLMIntentClassifier} with \code{qwen/qwen3.8-27b},
+\code{temperature=0.0}, \code{max\_tokens=32}) confusion matrix measured live on the
+strictly held-out 30-question set (\code{HELDOUT\_INTENT\_SET}, \textbf{29/30 = 96.7\,\%}
+accuracy, 3/3 OOD, 0 uncertain, mean latency 3{,}043.6\,ms; on \code{EVAL\_INTENT\_SET},
+48/50 = 96.0\,\%, 5/5 OOD, 1 \code{race\_circuit\_facts} marked \textbf{Unc}, 1
+\code{head\_to\_head} $\rightarrow$ \code{driver\_performance}, mean latency 1{,}869.6\,ms),
+reproduced via \code{python -m evaluation.eval\_intents --include-llm}.}
+\end{table}
+
 \subsection{What was changed, and why the neural fix was a calibration problem}
 
 The neural classifier's thresholds were the single biggest lever. Its defaults
@@ -320,17 +359,32 @@ what the held-out set exposes.
 
 \subsection{Which classifier is deployed}
 
-\textbf{The rule-based classifier remains deployed as the default}, even though expanding
-general seed phrasings to 10 per intent and switching to \code{top\_k=2} cosine averaging
-lifted \code{all-MiniLM-L6-v2} to 46.7\,\% held-out accuracy and \code{all-mpnet-base-v2}
-to \textbf{63.3\,\%} held-out accuracy (90.0\,\% on the 50-question set). The decisive
-reason is out-of-scope safety: under the brief's strict rule that the neural classifier
-must never refuse by embedding similarity alone, both embedding backbones route 1--2 of
-the 3 unseen held-out out-of-scope questions (such as \emph{``Recommend a good hotel near
-the Monaco paddock''}) to an in-domain intent and refuse 0/3 directly, whereas the
-deterministic rule-based classifier refuses \textbf{3/3} cleanly without executing Cypher.
-Both classifiers remain selectable in the sidebar so evaluators can inspect the recall
-versus out-of-scope-precision trade-off live.
+\textbf{\code{LLMIntentClassifier} (\code{qwen/qwen3.8-27b}) is deployed as the default
+when \code{GROQ\_API\_KEY} is configured}, with automatic fallback to
+\code{RuleBasedIntentClassifier} when running offline without an API key. All three
+classifiers (\emph{Rule-Based}, \emph{LLM Classifier}, and \emph{Neural Embeddings})
+remain selectable in the sidebar so evaluators can inspect the accuracy, latency, and
+out-of-scope precision trade-offs live:
+
+\begin{itemize}
+  \item \textbf{Unseen generalisation \& OOD safety:} On the strictly held-out 30-question
+        set, \code{LLMIntentClassifier} reaches \textbf{96.7\,\%} (29/30) and refuses
+        \textbf{3/3} unseen out-of-scope queries cleanly (5/5 on the tuning set), whereas
+        both embedding backbones refuse 0/3 directly under the brief's rule against
+        similarity-only OOD refusal and reach 46.7\,\%--63.3\,\% overall, and the
+        rule-based classifier refuses 3/3 OOD but drops to 43.3\,\% recall on unseen
+        paraphrases.
+  \item \textbf{Latency trade-off:} The LLM classifier adds a live API round-trip
+        (1{,}869.6\,ms mean on the 50-question set; 3{,}043.6\,ms on the 30-question
+        held-out set) compared with $<$1\,ms for rules and $\sim$15\,ms locally for
+        \code{all-MiniLM-L6-v2}. Multi-turn follow-ups mitigate this cost because
+        \code{is\_implicit\_followup} reuses \code{cached\_intent} locally with zero API
+        calls.
+  \item \textbf{Safe failure mode:} If the Groq call fails, returns \code{unsure}, or
+        emits anything outside the ten exact labels in \code{VALID\_INTENTS},
+        \code{LLMIntentClassifier} sets \code{needs\_rephrase=True} and asks the user to
+        rephrase rather than guessing.
+\end{itemize}
 
 \section{Language model comparison}
 
@@ -601,11 +655,15 @@ this report.
 \section{Remaining limitations}
 \label{sec:limits}
 
-\paragraph{Intent classification is the weakest stage.} 43\,\% held-out accuracy is poor.
-The dominant failure is in-domain questions refused because no keyword pattern matched a
-paraphrase --- a structural limit of keyword matching, not a tuning problem. A
-supervised classifier trained on a few hundred labelled questions, rather than hand-written
-patterns or raw embedding similarity, is the real fix and is beyond this milestone.
+\paragraph{Intent classification trades offline speed against unseen paraphrase recall.}
+With \code{GROQ\_API\_KEY} active, \code{LLMIntentClassifier} resolves the earlier
+paraphrase bottleneck cleanly (96.7\,\% held-out accuracy, 3/3 OOD refusal), but adds
+1.87--3.04\,s of API latency on fresh turns and depends on external API availability.
+In offline mode, the rule-based fallback remains fast ($<$1\,ms) and conservative on OOD
+queries (3/3) yet drops to 43.3\,\% on unseen paraphrases, while local embeddings reach
+46.7\,\%--63.3\,\% without reliable direct OOD refusal. A locally fine-tuned supervised
+intent classifier trained on several hundred labelled questions would combine sub-20\,ms
+offline latency with high unseen paraphrase recall.
 
 \paragraph{Explanation fidelity varies sharply by model (0.125--0.917).} After adding
 plain-English F1 feature paraphrase matching in \code{prompts.py}, the deployed
@@ -656,7 +714,7 @@ Differences smaller than about 10 points in this report should not be treated as
   \item Put \code{config.txt} (Neo4j URI, username, password) and \code{.env}
         (\code{GROQ\_API\_KEY}) in the project root. Both are git-ignored.
   \item \code{python train\_and\_save\_m1.py} --- serialises the Milestone 1 bundle.
-  \item \code{python -m evaluation.eval\_intents} and \code{python -m evaluation.eval\_llms}
+  \item \code{python -m evaluation.eval\_intents --include-llm} and \code{python -m evaluation.eval\_llms}
   \item \code{python report/make\_architecture.py} then \code{pdflatex report/report.tex}
   \item \code{streamlit run app.py}
 \end{enumerate}

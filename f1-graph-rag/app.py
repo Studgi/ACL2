@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -23,7 +24,11 @@ from src.llm.prompts import (
     build_prediction_fallback_rows,
 )
 from src.nlu.entity_extractor import EntityExtractor
-from src.nlu.intent_classifiers import EmbeddingIntentClassifier, RuleBasedIntentClassifier
+from src.nlu.intent_classifiers import (
+    EmbeddingIntentClassifier,
+    LLMIntentClassifier,
+    RuleBasedIntentClassifier,
+)
 from src.pipeline.logger import log_turn
 from src.pipeline.mascot import (
     TRIO_CSS,
@@ -664,12 +669,17 @@ def init_services():
     neural_clf = EmbeddingIntentClassifier()
     rule_clf = RuleBasedIntentClassifier()
     llm = LLMClient()
+    llm_clf = LLMIntentClassifier(
+        llm_client=llm,
+        model_cfg=settings.models.get("qwen/qwen3.8-27b"),
+        model_id="qwen/qwen3.8-27b",
+    )
     predictor = SavedPodiumPredictor(Path("artifacts/m1_podium_bundle.joblib"), settings.data_dir)
     schema_status = neo.get_schema_counts()
-    return settings, neo, extractor, neural_clf, rule_clf, llm, predictor, schema_status
+    return settings, neo, extractor, neural_clf, rule_clf, llm_clf, llm, predictor, schema_status
 
 
-settings, neo, extractor, neural_clf, rule_clf, llm, predictor, schema_status = init_services()
+settings, neo, extractor, neural_clf, rule_clf, llm_clf, llm, predictor, schema_status = init_services()
 # Checked per rerun (mtime-guarded, <1 ms) so Krita edits to assets/trio_*.png hot-reload on refresh
 trio_assets = ensure_trio_assets(APP_DIR / "assets")
 
@@ -809,12 +819,12 @@ with st.sidebar:
         index=prompt_options.index("Zero-Shot"),
         horizontal=True,
     )
-    classifier_options = ["Rule-Based", "Neural Embeddings"]
+    classifier_options = ["Rule-Based", "LLM Classifier", "Neural Embeddings"]
+    default_clf_label = "LLM Classifier" if os.getenv("GROQ_API_KEY", "").strip() else "Rule-Based"
     classifier_choice = st.radio(
         "Intent Classifier",
         classifier_options,
-        index=classifier_options.index("Rule-Based"),
-        horizontal=True,
+        index=classifier_options.index(default_clf_label),
     )
 
     st.markdown("<div class='ed-sidebar-group'>DEMO SCENARIOS</div>", unsafe_allow_html=True)
@@ -1201,7 +1211,12 @@ Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–20
 
         # Step B: Entity Extraction + Intent Classification
         extraction = extractor.extract(user_input)
-        clf = neural_clf if classifier_choice == "Neural Embeddings" else rule_clf
+        if classifier_choice == "Neural Embeddings":
+            clf = neural_clf
+        elif classifier_choice == "LLM Classifier":
+            clf = llm_clf
+        else:
+            clf = rule_clf
         intent_res = clf.classify(user_input, cached_intent=cache.last_intent, extracted_entities=extraction.entities)
 
         # Step C: Handle uncertain intent (ask user to rephrase rather than guessing)
