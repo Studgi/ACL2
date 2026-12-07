@@ -348,64 +348,67 @@ broadly similar scale.
 & \textbf{Latency} & \textbf{In tok.} & \textbf{Out tok.}\\
 \midrule
 \multicolumn{7}{@{}l}{\itshape Zero-shot}\\
-Qwen 3.8 27B   & \textbf{1.00} & \textbf{0.96} & 1.00 & \textbf{801\,ms}  & 482 & \textbf{60}\\
-GPT-OSS 120B   & 0.60 & 0.60 & 1.00 & 1032\,ms & 506 & 170\\
-GPT-OSS 20B    & 0.64 & 0.48 & 1.00 & 807\,ms  & 506 & 161\\
-ALLaM 2 7B     & 0.76 & 0.36 & 1.00 & 1783\,ms & 552 & 109\\
+Qwen 3.8 27B   & \textbf{0.88} & \textbf{0.88} & 1.00 & 845\,ms  & 522 & \textbf{70}\\
+GPT-OSS 120B   & 0.80 & 0.84 & 1.00 & 938\,ms  & 542 & 214\\
+GPT-OSS 20B    & \textbf{0.88} & 0.76 & 1.00 & 665\,ms  & 542 & 161\\
+ALLaM 2 7B     & 0.72 & 0.48 & 1.00 & \textbf{464\,ms} & 600 & 157\\
 \addlinespace
 \multicolumn{7}{@{}l}{\itshape Few-shot}\\
-Qwen 3.8 27B   & \textbf{1.00} & 0.92 & 1.00 & 933\,ms  & 749 & 62\\
-GPT-OSS 120B   & 0.56 & 0.52 & 1.00 & 1081\,ms & 764 & 204\\
-GPT-OSS 20B    & 0.68 & 0.52 & 1.00 & 814\,ms  & 734 & 181\\
-ALLaM 2 7B     & 0.64 & 0.24 & 1.00 & 7230\,ms & 854 & 149\\
+Qwen 3.8 27B   & \textbf{0.88} & 0.84 & 1.00 & 606\,ms  & 812 & \textbf{66}\\
+GPT-OSS 120B   & 0.68 & \textbf{0.88} & 1.00 & 1121\,ms & 789 & 257\\
+GPT-OSS 20B    & \textbf{0.88} & 0.80 & 1.00 & 692\,ms  & 789 & 190\\
+ALLaM 2 7B     & 0.72 & 0.48 & 1.00 & \textbf{468\,ms} & 928 & 163\\
 \bottomrule
 \end{tabular}
-\caption{32 question-answering items per model per prompting style. \emph{Correct} =
-numbers from the retrieved rows appear in the answer. \emph{Faithful} = the answer
-introduces no number absent from those rows.}
+\caption{32 question-answering items per model per prompting style measured live via
+\code{python -m evaluation.eval\_llms} using the deployed rule-based classifier, excluding
+skipped out-of-scope turns from latency and token means. \emph{Correct} = key numeric
+values and entity names from the retrieved rows appear in the answer. \emph{Faithful} =
+the answer introduces no ungrounded number or entity name absent from those rows and the
+user's question.}
 \end{table}
 
 \noindent Three findings, in order of how much they matter:
 
-\textbf{Qwen 3.8 27B wins on every axis simultaneously} --- most correct, most faithful,
-fastest, and roughly a third of the output tokens of the GPT-OSS models. It is deployed
-as the default in the chat view. There is no trade-off to argue about.
+\textbf{Qwen 3.8 27B wins on grounded quality and token efficiency} --- joint-highest
+zero-shot correctness (\textbf{0.88}), highest zero-shot faithfulness (\textbf{0.88}), and
+fewer than half the output tokens of every rival (70 tokens vs.\ 157--214). It is deployed
+as the default in the chat view.
 
-\textbf{Larger is not better.} GPT-OSS 120B does not beat the 20B model (0.60 versus 0.64
-correctness zero-shot, and it is slower). This is the comparison the same-family pairing
-was designed to test, and the explanation is that the task is \emph{extraction from
-supplied context}, not recall of world knowledge --- so additional parameters buy very
-little. A 27B model beating a 120B model on a grounded-answering task is the strongest
-single argument for the Graph-RAG design itself.
+\textbf{Larger is not better.} GPT-OSS 120B trails the 20B model in the same family on
+correctness (0.80 versus 0.88 zero-shot; 0.68 versus 0.88 few-shot) and is noticeably
+slower (938--1121\,ms versus 665--692\,ms). Because the task is \emph{extraction from
+supplied context} rather than recall of world knowledge, additional parameters buy very
+little --- and internal reasoning tokens in the 120B model even caused occasional empty
+completions under the initial 350-token cap.
 
 \textbf{Both safety behaviours are perfect.} Out-of-scope refusal is 1.00 for all four
-models, and the causal-language flag on prediction explanations is clean (\code{non\_causal\_ok}
-= 1.00) for all four. The constraint that a feature contribution must not be presented as
-a cause held in every case.
+models (with explicit \code{is\_gold\_ood} tracking), and the causal-language flag on
+prediction explanations is clean (\code{non\_causal\_ok} = 1.00) for all four. The
+constraint that a feature contribution must not be presented as a cause held in every
+case.
 
 \subsection{Zero-shot versus few-shot}
 
-Few-shot prompting \textbf{made the system worse}, which was not the expected result.
-Qwen's faithfulness fell from 0.96 to 0.92; ALLaM's from 0.36 to 0.24 and its correctness
-from 0.76 to 0.64; GPT-OSS 120B's correctness from 0.60 to 0.56. Only GPT-OSS 20B
-improved on both axes. Few-shot also raised input tokens by roughly 50\,\% (482--552
-$\rightarrow$ 734--854) and quadrupled ALLaM's latency to 7.2 seconds.
-
-The likely mechanism is that worked examples supply number patterns for the model to
-imitate, so a model that would otherwise copy the retrieved figures instead produces
-figures shaped like the examples. For a system whose whole purpose is to avoid inventing
-numbers, few-shot examples are an actively harmful prompt feature. \textbf{Zero-shot is
-deployed.}
+Few-shot prompting \textbf{did not justify its ~50\,\% input-token overhead} (522--600
+$\rightarrow$ 789--928 input tokens). For the deployed Qwen 3.8 27B model, faithfulness
+dropped from 0.88 to 0.84 with no correctness gain (0.88); GPT-OSS 120B's correctness fell
+from 0.80 to 0.68 (while its latency rose from 938\,ms to 1121\,ms); ALLaM 2 7B stayed
+flat at 0.72 correctness and 0.48 faithfulness. Only GPT-OSS 20B saw a modest faithfulness
+tick (0.76 $\rightarrow$ 0.80). Because worked examples add substantial prompt tokens and
+can introduce distracting number templates without improving the winning model,
+\textbf{zero-shot is deployed.}
 
 \subsection{Qualitative rubric template (40 items)}
 
 To evaluate fluency and non-causal phrasing across all ten intents,
-\code{python -m evaluation.eval\_llms --qual-sheet} prints a 40-item hand-scoring sheet
-(4 distinct questions per intent across all 10 intents, including
-\code{podium\_prediction} and \code{out\_of\_scope}) showing every compared model's answer
-beside two independent 1--5 fluency slots and a binary causal-language flag. Table~6
-provides the structured summary template to be filled by hand once the live sheet is
-generated with Neo4j and Groq credentials.
+\code{python -m evaluation.eval\_llms --qual-sheet --qual-csv evaluation/results/qual\_sheet.csv}
+generates a 40-item hand-scoring sheet (4 distinct questions per intent across all 10
+intents, including \code{podium\_prediction} and \code{out\_of\_scope}) showing every
+compared model's answer beside two independent 1--5 fluency slots and a binary
+causal-language flag. Table~6 provides the structured summary template ready for the two
+raters' hand-scored 1--5 fluency and causal flags from
+\code{evaluation/results/qual\_sheet.csv}.
 
 \begin{table}[htbp]
 \centering
@@ -429,9 +432,8 @@ generated with Neo4j and Groq credentials.
 \bottomrule
 \end{tabular}
 \caption{Qualitative rubric hand-scoring summary template (40 items: 4 per intent $\times$
-10 intents). Generate the full per-model answer sheet via
-\code{python -m evaluation.eval\_llms --qual-sheet} (or \code{--dry-run} offline) and
-record rater scores after manual review.}
+10 intents) ready for the two raters' hand-scored 1--5 fluency and causal flags from
+\code{evaluation/results/qual\_sheet.csv}.}
 \end{table}
 
 \section{Podium prediction and its explanation}
@@ -473,9 +475,14 @@ honest cost of following Milestone 1's threshold, and it shows the threshold is 
 operating decision rather than a detail.
 
 Explanation fidelity --- whether the features named in the written explanation match the
-top local SHAP contributions --- is the weakest metric in the whole system: 0.42 (Qwen),
-0.375 (GPT-OSS 20B and ALLaM), 0.167 (GPT-OSS 120B). Section~\ref{sec:limits} returns to
-this.
+top local SHAP contributions --- rose sharply for the deployed model once plain-English F1
+feature paraphrases were mapped in \code{prompts.py}: \textbf{0.917} for
+\code{qwen/qwen3.8-27b} (up from 0.42 under literal snake\_case matching), \textbf{0.542}
+for \code{allam-2-7b}, \textbf{0.417} for \code{openai/gpt-oss-20b}, and \textbf{0.125}
+for \code{openai/gpt-oss-120b}. The 120B drop was caused by internal reasoning-token
+truncation under \code{max\_tokens=350} on verbose markdown tables (documented in the
+error analysis below and fixed by raising \code{max\_tokens} to 900). Section~\ref{sec:limits}
+returns to the remaining fidelity gap on smaller models.
 
 \section{Error analysis by stage}
 
@@ -542,6 +549,14 @@ as unfaithful.
 from the user's own question counted as introducing new numbers. Question numbers are now
 excluded. Qwen's faithfulness rose 0.84 $\rightarrow$ 0.96 from measuring correctly.\\
 \addlinespace
+Model misread & Reasoning models (\code{openai/gpt-oss-120b}, \code{openai/gpt-oss-20b})
+returned truncated or empty completions on multi-row tables and prediction explanations
+(dragging 120B explanation fidelity down to 0.125).
+& Reasoning models spend part of \code{max\_tokens} on internal reasoning traces before
+emitting final text; a 350-token cap exhausted their budget on verbose markdown outputs.
+Raised the default \code{max\_tokens} from 350 to 900 in \code{llm\_client.py},
+\code{app.py}, and \code{eval\_llms.py}.\\
+\addlinespace
 Prediction & A blank manual form was pre-filled with a real driver's result.
 & With no driver selected every row matched and the code took ``the latest matching
 race'', seeding the form with Jack Doohan's 2024 Abu Dhabi row including his actual
@@ -592,11 +607,14 @@ paraphrase --- a structural limit of keyword matching, not a tuning problem. A
 supervised classifier trained on a few hundred labelled questions, rather than hand-written
 patterns or raw embedding similarity, is the real fix and is beyond this milestone.
 
-\paragraph{Explanation fidelity is low (0.17--0.42).} The written explanation often names
-features that are not among the top local SHAP contributions. The prompt supplies the
-contributions, so this is a prompt-adherence problem rather than a data problem, and
-constraining the model to name only supplied feature names --- or templating that part of
-the sentence entirely --- would likely fix it.
+\paragraph{Explanation fidelity varies sharply by model (0.125--0.917).} After adding
+plain-English F1 feature paraphrase matching in \code{prompts.py}, the deployed
+\code{qwen/qwen3.8-27b} model reached \textbf{0.917} explanation fidelity (up from 0.42),
+whereas \code{allam-2-7b} (0.542) and \code{openai/gpt-oss-20b} (0.417) still occasionally
+omit supplied SHAP factors, and \code{openai/gpt-oss-120b} scored 0.125 prior to raising
+\code{max\_tokens} from 350 to 900 due to reasoning-token truncation on verbose markdown
+tables. Constraining explanations to a fixed feature-bullet template would tighten
+adherence across smaller models.
 
 \paragraph{Nothing models the race itself.} Safety cars, weather, tyre strategy and
 first-lap incidents decide a large share of real podiums and none is knowable before the

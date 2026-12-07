@@ -342,27 +342,28 @@ class SavedPodiumPredictor:
         fig.patch.set_facecolor("#F7F7F5")
         ax.set_facecolor("#F7F7F5")
         colors = ["#5E7291" if w >= 0 else "#B04A3A" for w in weights]
-        ax.barh(labels, weights, color=colors, edgecolor="#181818", linewidth=1.1, height=0.66)
-        ax.axvline(0.0, color="#181818", linewidth=1.4)
-        ax.set_xlabel("LIME LOCAL LINEAR WEIGHT", fontsize=8.5, fontfamily="monospace", fontweight="bold", color="#181818")
+        ax.barh(labels, weights, color=colors, edgecolor="none", height=0.62)
+        ax.axvline(0.0, color="#181818", linewidth=1.0)
+        ax.set_xlabel("LIME LOCAL LINEAR WEIGHT", fontsize=8.0, fontfamily="monospace", color="#5C5C5C")
         ax.set_title(
-            f"LOCAL LIME CONTRIBUTIONS // P(PODIUM) = {prob:.3f}",
-            fontsize=9.5,
+            f"LOCAL LIME CONTRIBUTIONS · P(PODIUM) = {prob:.3f}",
+            fontsize=8.8,
             fontfamily="monospace",
-            fontweight="bold",
             color="#181818",
+            loc="left",
             pad=10,
         )
-        ax.tick_params(axis="both", labelsize=8, colors="#181818")
+        ax.tick_params(axis="both", labelsize=7.8, colors="#181818", length=3, width=0.8)
         for tick in list(ax.get_xticklabels()) + list(ax.get_yticklabels()):
             tick.set_fontfamily("monospace")
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
         ax.spines["left"].set_color("#181818")
-        ax.spines["left"].set_linewidth(1.5)
+        ax.spines["left"].set_linewidth(1.0)
         ax.spines["bottom"].set_color("#181818")
-        ax.spines["bottom"].set_linewidth(1.5)
-        ax.grid(axis="x", color="#5C5C5C", linestyle=":", alpha=0.35)
+        ax.spines["bottom"].set_linewidth(1.0)
+        ax.grid(axis="x", color="#D6D6D0", linestyle="-", linewidth=0.8)
+        ax.set_axisbelow(True)
         plt.tight_layout()
         return fig
 
@@ -375,26 +376,27 @@ class SavedPodiumPredictor:
         fig.patch.set_facecolor("#F7F7F5")
         ax.set_facecolor("#F7F7F5")
         colors = ["#5E7291" if v >= 0 else "#B04A3A" for v in vals]
-        ax.barh(names, vals, color=colors, edgecolor="#181818", linewidth=1.1, height=0.66)
-        ax.axvline(0.0, color="#181818", linewidth=1.4)
-        ax.set_xlabel("SHAP CONTRIBUTION (LOG-ODDS SHIFT)", fontsize=8.5, fontfamily="monospace", fontweight="bold", color="#181818")
+        ax.barh(names, vals, color=colors, edgecolor="none", height=0.62)
+        ax.axvline(0.0, color="#181818", linewidth=1.0)
+        ax.set_xlabel("SHAP CONTRIBUTION (LOG-ODDS SHIFT)", fontsize=8.0, fontfamily="monospace", color="#5C5C5C")
         ax.set_title(
-            f"LOCAL SHAP CONTRIBUTIONS // P(PODIUM) = {prob:.3f}",
-            fontsize=9.5,
+            f"LOCAL SHAP CONTRIBUTIONS · P(PODIUM) = {prob:.3f}",
+            fontsize=8.8,
             fontfamily="monospace",
-            fontweight="bold",
             color="#181818",
+            loc="left",
             pad=10,
         )
-        ax.tick_params(axis="both", labelsize=8, colors="#181818")
+        ax.tick_params(axis="both", labelsize=7.8, colors="#181818", length=3, width=0.8)
         for tick in list(ax.get_xticklabels()) + list(ax.get_yticklabels()):
             tick.set_fontfamily("monospace")
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
         ax.spines["left"].set_color("#181818")
-        ax.spines["left"].set_linewidth(1.5)
+        ax.spines["left"].set_linewidth(1.0)
         ax.spines["bottom"].set_color("#181818")
-        ax.spines["bottom"].set_linewidth(1.5)
-        ax.grid(axis="x", color="#5C5C5C", linestyle=":", alpha=0.35)
+        ax.spines["bottom"].set_linewidth(1.0)
+        ax.grid(axis="x", color="#D6D6D0", linestyle="-", linewidth=0.8)
+        ax.set_axisbelow(True)
         plt.tight_layout()
         return fig

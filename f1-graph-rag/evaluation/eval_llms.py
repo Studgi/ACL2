@@ -445,7 +445,7 @@ def _generate_with_rate_limit(
     messages: List[Dict[str, str]],
     fallback_rows: Optional[List[Dict[str, Any]]] = None,
     scope_note: str = "",
-    max_tokens: int = 350,
+    max_tokens: int = 900,
     delay_s: float = 2.0,
     max_retries: int = 2,
 ) -> LLMResponse:
@@ -558,7 +558,7 @@ def build_qualitative_rubric_sheet(
                 for mid, mcfg in settings.models.items():
                     resp = _generate_with_rate_limit(
                         llm, mcfg, msgs, fallback_rows=fb_rows, scope_note=PREDICTION_FALLBACK_SCOPE_NOTE,
-                        max_tokens=420, delay_s=delay_s, max_retries=max_retries,
+                        max_tokens=900, delay_s=delay_s, max_retries=max_retries,
                     )
                     row[mid] = resp.answer
             else:
@@ -785,7 +785,7 @@ def main(argv: Optional[List[str]] = None) -> None:
                     msgs,
                     fallback_rows=fb_rows,
                     scope_note=PREDICTION_FALLBACK_SCOPE_NOTE,
-                    max_tokens=420,
+                    max_tokens=900,
                     delay_s=args.delay,
                     max_retries=args.max_retries,
                 )

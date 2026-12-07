@@ -45,7 +45,7 @@ class LLMClient:
         fallback_rows: List[Dict[str, Any]] | None = None,
         scope_note: str = "",
         temperature: float = 0.0,
-        max_tokens: int = 350,
+        max_tokens: int = 900,
     ) -> LLMResponse:
         api_key = os.getenv(model_cfg.api_key_env, "").strip()
         if model_cfg.provider == "ollama":

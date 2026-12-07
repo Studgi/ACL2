@@ -1,6 +1,7 @@
 # app.py
 from __future__ import annotations
 
+import base64
 import html
 import json
 import re
@@ -23,13 +24,21 @@ from src.llm.prompts import (
 from src.nlu.entity_extractor import EntityExtractor
 from src.nlu.intent_classifiers import EmbeddingIntentClassifier, RuleBasedIntentClassifier
 from src.pipeline.logger import log_turn
+from src.pipeline.mascot import (
+    TRIO_CSS,
+    clean_html,
+    ensure_trio_assets,
+    render_mistral_computer_hero,
+    trio_html_widget,
+)
 from src.pipeline.session_manager import SessionCache
-from src.pipeline.subgraph_view import render_retrieval_trace
+from src.pipeline.subgraph_view import render_mpl_figure, render_retrieval_trace
 from src.prediction.feature_builder import FEATURE_GROUPS, FEATURE_SPECS, FEATURES, validate_manual_features
 from src.prediction.podium_model import SavedPodiumPredictor, compute_xai_consensus
 
-st.set_page_config(page_title="F1 GRAPH-RAG // TELEMETRY SYSTEM", page_icon="■", layout="wide")
+st.set_page_config(page_title="Aperture F1 Telemetry.", page_icon="◎", layout="wide")
 
+APP_DIR = Path(__file__).resolve().parent
 MILESTONE2_EXPECTED_NODES = 51113
 MILESTONE2_EXPECTED_RELS = 163510
 MILESTONE2_EXPECTED_LABELS = {
@@ -37,11 +46,18 @@ MILESTONE2_EXPECTED_LABELS = {
 }
 
 DEMO_SCENARIOS: List[Tuple[str, str]] = [
-    ("01 // Multi-Hop Circuit", "How many wins did Lewis Hamilton have at Silverstone before 2020?"),
-    ("02 // Follow-Up Turn", "And in 2020?"),
-    ("03 // Ambiguous Surname", "How many wins did Schumacher have in 2004?"),
-    ("04 // Out-of-Scope Refusal", "What is Max Verstappen's annual salary?"),
-    ("05 // Chat -> Prediction", "Predict Lando Norris at the 2024 Miami Grand Prix"),
+    ("01 · Multi-hop circuit", "How many wins did Lewis Hamilton have at Silverstone before 2020?"),
+    ("02 · Follow-up turn", "And in 2020?"),
+    ("03 · Ambiguous surname", "How many wins did Schumacher have in 2004?"),
+    ("04 · Out-of-scope refusal", "What is Max Verstappen's annual salary?"),
+    ("05 · Chat to prediction", "Predict Lando Norris at the 2024 Miami Grand Prix"),
+]
+
+HERO_STARTER_PROMPTS: List[Tuple[str, str]] = [
+    ("Hamilton at Silverstone pre-2020", "How many wins did Lewis Hamilton have at Silverstone before 2020?"),
+    ("Norris vs Ricciardo at McLaren", "Who finished ahead more often, Norris or Ricciardo at McLaren?"),
+    ("2020–2021 driver team changes", "Which drivers changed teams between 2020 and 2021?"),
+    ("Predict Norris · 2024 Miami GP", "Predict Lando Norris at the 2024 Miami Grand Prix"),
 ]
 
 PREDICTION_PRESETS: Dict[str, Tuple[str, str, int] | None] = {
@@ -53,16 +69,17 @@ PREDICTION_PRESETS: Dict[str, Tuple[str, str, int] | None] = {
 }
 
 # ---------------------------------------------------------------------------
-# Retro Swiss-Technical / Vintage Telemetry Global CSS
+# Editorial Hairline-Grid + Aperture Iris + Pixel Telemetry Sprite CSS
 # ---------------------------------------------------------------------------
-RETRO_TELEMETRY_CSS = """
+EDITORIAL_CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Space+Grotesk:wght@500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&family=Space+Grotesk:wght@400;500;600&display=swap');
 
 :root {
     --paper: #F7F7F5;
-    --card: #FFFFFF;
+    --sidebar: #EFEFED;
     --ink: #181818;
+    --rule: #D6D6D0;
     --graphite: #5C5C5C;
     --muted: #E6E6E2;
     --steel: #5E7291;
@@ -73,211 +90,460 @@ html, body, [class*="css"], .stApp {
     background-color: var(--paper) !important;
     color: var(--ink) !important;
     font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif !important;
+    font-weight: 400;
 }
 
-code, pre, .stCode, .stCodeBlock, .telemetry-mono {
+code, pre, .stCode, .stCodeBlock {
     font-family: 'IBM Plex Mono', Consolas, monospace !important;
 }
 
-h1, h2, h3, h4 {
-    font-family: 'Space Grotesk', sans-serif !important;
-    color: var(--ink) !important;
-    letter-spacing: -0.015em;
+/* Strip generic box shadows & heavy card chrome globally */
+* {
+    box-shadow: none !important;
 }
 
-/* Masthead banner */
-.retro-masthead {
-    background-color: var(--ink);
-    color: #FFFFFF;
-    border: 2px solid var(--ink);
-    box-shadow: 4px 4px 0px #5C5C5C;
-    padding: 14px 18px;
-    margin-bottom: 18px;
+/* Editorial typography */
+.ed-h1 {
+    font-family: 'Space Grotesk', sans-serif;
+    font-weight: 500;
+    font-size: 1.65rem;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    color: var(--ink);
+    margin: 0;
 }
-.retro-masthead-title {
+.ed-h2 {
+    font-family: 'Space Grotesk', sans-serif;
+    font-weight: 500;
+    font-size: 1.35rem;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    color: var(--ink);
+    margin: 6px 0 4px 0;
+}
+.ed-label {
+    display: inline-block;
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 1.05rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    color: #FFFFFF;
+    font-size: 11px;
+    font-weight: 500;
     text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--graphite);
+    margin-bottom: 4px;
 }
-.retro-masthead-sub {
+.ed-subtitle {
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.78rem;
-    font-style: italic;
-    color: #D6D6D0;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: var(--graphite);
     margin-top: 4px;
 }
-
-/* Inverted section headers */
-.retro-section-bar {
-    background-color: var(--ink);
-    color: #FFFFFF;
+.ed-hairline {
+    border-top: 1px solid var(--rule);
+    margin: 14px 0;
+}
+.ed-section-head {
+    border-top: 1px solid var(--rule);
+    padding-top: 10px;
+    margin: 18px 0 10px 0;
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.80rem;
-    font-weight: 700;
-    letter-spacing: 0.07em;
+    font-size: 11px;
+    font-weight: 500;
     text-transform: uppercase;
-    padding: 6px 10px;
-    margin: 12px 0 8px 0;
-    border: 2px solid var(--ink);
+    letter-spacing: 0.08em;
+    color: var(--graphite);
 }
 
-/* Sharp rectangular cards & containers */
+/* Top header bar + 4px monochrome pixel checkered hairline */
+.ed-masthead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 4px 0 14px 0;
+    border-bottom: 1px solid var(--ink);
+}
+.ed-masthead-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+.ed-checkered-rule {
+    height: 4px;
+    width: 100%;
+    margin-bottom: 22px;
+    background-image: repeating-conic-gradient(#181818 0% 25%, #E6E6E2 0% 50%);
+    background-size: 4px 4px;
+}
+
+/* Aperture 8-blade stepped mechanical rotation */
+@keyframes aperture-tick {
+    from { transform: rotate(0deg); }
+    to   { transform: rotate(360deg); }
+}
+.aperture-iris-rot {
+    transform-origin: 18px 18px;
+    animation: aperture-tick 24s steps(8, end) infinite;
+}
+
+/* Stepped pixel-art telemetry signal animation */
+@keyframes px-pulse-1 { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+@keyframes px-pulse-2 { 0%, 25% { opacity: 0.25; } 50%, 100% { opacity: 1; } }
+@keyframes px-pulse-3 { 0%, 50% { opacity: 0.25; } 75%, 100% { opacity: 1; } }
+.px-sig-1 { animation: px-pulse-1 1.6s steps(4, end) infinite; }
+.px-sig-2 { animation: px-pulse-2 1.6s steps(4, end) infinite; }
+.px-sig-3 { animation: px-pulse-3 1.6s steps(4, end) infinite; }
+
+/* Sidebar: clean #EFEFED band separated by 1px hairline */
+section[data-testid="stSidebar"] {
+    background-color: var(--sidebar) !important;
+    border-right: 1px solid var(--rule) !important;
+}
+.ed-sidebar-group {
+    border-top: 1px solid var(--rule);
+    padding-top: 10px;
+    margin-top: 12px;
+    margin-bottom: 6px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--graphite);
+}
+
+/* Metrics: flat transparent canvas with ONLY 1px solid #181818 top rule */
 div[data-testid="stMetric"] {
-    background-color: var(--card) !important;
-    border: 2px solid var(--ink) !important;
+    background-color: transparent !important;
+    border: none !important;
+    border-top: 1px solid var(--ink) !important;
     border-radius: 0px !important;
-    box-shadow: 3px 3px 0px var(--ink) !important;
-    padding: 12px 14px !important;
+    padding: 10px 4px 4px 0 !important;
 }
 div[data-testid="stMetricLabel"] {
     font-family: 'IBM Plex Mono', monospace !important;
+    font-size: 11px !important;
     text-transform: uppercase !important;
-    font-size: 0.74rem !important;
+    letter-spacing: 0.08em !important;
     color: var(--graphite) !important;
-    letter-spacing: 0.05em !important;
 }
 div[data-testid="stMetricValue"] {
     font-family: 'IBM Plex Mono', monospace !important;
-    font-weight: 700 !important;
+    font-weight: 500 !important;
     color: var(--ink) !important;
 }
 
-/* Sidebar styling */
-section[data-testid="stSidebar"] {
-    background-color: #EEEEEC !important;
-    border-right: 2px solid var(--ink) !important;
-}
-
-/* Buttons: sharp corners + hard offset shadow */
-.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {
-    border-radius: 0px !important;
-    border: 2px solid var(--ink) !important;
-    box-shadow: 3px 3px 0px var(--ink) !important;
-    font-family: 'IBM Plex Mono', monospace !important;
-    font-size: 0.78rem !important;
-    font-weight: 600 !important;
-    text-transform: uppercase !important;
-    letter-spacing: 0.04em !important;
-    transition: transform 0.06s ease;
-}
-.stButton > button:hover, .stDownloadButton > button:hover, .stFormSubmitButton > button:hover {
-    transform: translate(-1px, -1px);
-}
-.stFormSubmitButton > button[kind="primary"] {
-    background-color: var(--ink) !important;
-    color: #FFFFFF !important;
-}
-
-/* Chat message frames */
+/* Chat messages: flat editorial log rows separated by 1px bottom hairline */
 div[data-testid="stChatMessage"] {
-    background-color: var(--card) !important;
-    border: 2px solid var(--ink) !important;
+    background-color: transparent !important;
+    border: none !important;
+    border-bottom: 1px solid var(--rule) !important;
     border-radius: 0px !important;
-    box-shadow: 3px 3px 0px var(--ink) !important;
-    padding: 12px 16px !important;
-    margin-bottom: 12px !important;
+    padding: 14px 0 18px 0 !important;
+    margin-bottom: 0px !important;
 }
 
-/* Expanders, inputs, selectboxes, alerts */
-details, div[data-testid="stExpander"] {
-    border-radius: 0px !important;
-    border: 2px solid var(--ink) !important;
-    background-color: var(--card) !important;
+/* Side-by-side Model A vs Model B hairline divider & minimalist header */
+.ed-model-col-a {
+    border-right: 1px solid var(--rule);
+    padding-right: 16px;
 }
-.stTextInput input, div[data-baseweb="select"] > div {
-    border-radius: 0px !important;
-    border: 1.5px solid var(--ink) !important;
-    font-family: 'IBM Plex Mono', monospace !important;
-    background-color: var(--card) !important;
-    color: var(--ink) !important;
-}
-div[data-testid="stAlert"] {
-    border-radius: 0px !important;
-    border: 2px solid var(--ink) !important;
+.ed-model-head {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink);
+    padding-bottom: 6px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid var(--ink);
 }
 
-/* Model comparison & telemetry strips */
-.retro-model-header {
-    background-color: var(--ink);
-    color: #FFFFFF;
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.78rem;
-    font-weight: 700;
-    padding: 5px 10px;
-    border: 2px solid var(--ink);
-    margin-bottom: 8px;
-}
-.retro-telemetry-strip {
-    background-color: var(--paper);
-    border: 1.5px solid var(--ink);
-    padding: 5px 8px;
-    margin-top: 8px;
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.72rem;
-    color: var(--graphite);
-}
-.retro-agreement-bar {
-    background-color: var(--card);
-    border: 2px solid var(--ink);
-    box-shadow: 3px 3px 0px var(--ink);
-    padding: 8px 12px;
-    margin: 10px 0 12px 0;
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.74rem;
+/* Inline monospace ledger rows & 6x6 flat pixel status squares */
+.ed-ledger {
     display: flex;
     flex-wrap: wrap;
-    gap: 14px;
     align-items: center;
-}
-.retro-tag-ok {
-    background-color: var(--steel);
-    color: #FFFFFF;
-    padding: 2px 6px;
-    font-weight: 700;
-}
-.retro-tag-warn {
-    background-color: var(--rust);
-    color: #FFFFFF;
-    padding: 2px 6px;
-    font-weight: 700;
-}
-.retro-tag-muted {
-    background-color: var(--graphite);
-    color: #FFFFFF;
-    padding: 2px 6px;
-    font-weight: 700;
-}
-.retro-audit-card {
-    background-color: var(--card);
-    border: 2px solid var(--ink);
-    box-shadow: 3px 3px 0px var(--ink);
-    padding: 12px 14px;
-    margin-top: 12px;
-}
-.retro-audit-stamp {
-    background-color: var(--ink);
-    color: #FFFFFF;
+    gap: 14px;
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+    padding: 7px 0;
+    margin: 10px 0 12px 0;
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.73rem;
-    padding: 5px 8px;
-    margin-bottom: 8px;
+    font-size: 11px;
+    color: var(--graphite);
 }
-.retro-consensus-badge {
-    background-color: var(--card);
-    border: 2px solid var(--ink);
-    border-left: 6px solid var(--steel);
-    padding: 8px 10px;
-    margin: 8px 0 12px 0;
+.ed-ledger strong {
+    color: var(--ink);
+    font-weight: 500;
+}
+.ed-telemetry-line {
+    border-top: 1px solid var(--rule);
+    padding-top: 6px;
+    margin-top: 10px;
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.76rem;
+    font-size: 11px;
+    color: var(--graphite);
+}
+.px-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    vertical-align: middle;
+    margin-right: 5px;
+    margin-top: -1px;
+}
+.px-dot-steel { background-color: var(--steel); }
+.px-dot-rust  { background-color: var(--rust); }
+.px-dot-gray  { background-color: var(--graphite); }
+.px-dot-ink   { background-color: var(--ink); }
+
+/* Buttons: flat square 2px radius, 1px #181818 border, instant invert on hover */
+.stButton > button, .stDownloadButton > button {
+    border-radius: 2px !important;
+    border: 1px solid var(--ink) !important;
+    background-color: transparent !important;
+    color: var(--ink) !important;
+    font-family: 'IBM Plex Mono', monospace !important;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.06em !important;
+    text-transform: uppercase !important;
+    padding: 0.42rem 0.75rem !important;
+    transition: none !important;
+}
+.stButton > button:hover, .stDownloadButton > button:hover {
+    background-color: var(--ink) !important;
+    color: var(--paper) !important;
+}
+.stFormSubmitButton > button, .stButton > button[kind="primary"] {
+    border-radius: 2px !important;
+    border: 1px solid var(--ink) !important;
+    background-color: var(--ink) !important;
+    color: var(--paper) !important;
+    font-family: 'IBM Plex Mono', monospace !important;
+    font-size: 11px !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.08em !important;
+    text-transform: uppercase !important;
+    transition: none !important;
+}
+.stFormSubmitButton > button:hover, .stButton > button[kind="primary"]:hover {
+    background-color: var(--paper) !important;
+    color: var(--ink) !important;
+}
+
+/* Expanders: flat hairline dividers (no box) */
+details, div[data-testid="stExpander"] {
+    border: none !important;
+    border-top: 1px solid var(--rule) !important;
+    border-bottom: 1px solid var(--rule) !important;
+    border-radius: 0px !important;
+    background-color: transparent !important;
+}
+
+/* Inputs & selectboxes: crisp 1px borders, 2px radius */
+.stTextInput input, div[data-baseweb="select"] > div {
+    border-radius: 2px !important;
+    border: 1px solid var(--ink) !important;
+    font-family: 'IBM Plex Mono', monospace !important;
+    font-size: 12px !important;
+    background-color: #FFFFFF !important;
+    color: var(--ink) !important;
+}
+
+/* Alerts: clean 1px hairline border on paper */
+div[data-testid="stAlert"] {
+    border-radius: 0px !important;
+    border: 1px solid var(--rule) !important;
+    background-color: var(--sidebar) !important;
+}
+
+/* Generous bottom space so content never hides behind chat input */
+.block-container {
+    padding-bottom: 5.5rem !important;
+}
+
+/* Conversational left-user / right-response layout with sticky animated Trio */
+.ed-user-row {
+    display: flex;
+    justify-content: flex-start;
+    margin: 18px 0 12px 0;
+}
+.ed-user-bubble {
+    max-width: 68%;
+    min-width: 240px;
+    background-color: #FFFFFF;
+    border: 1px solid var(--ink);
+    padding: 12px 16px;
+}
+.ed-user-kicker {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--graphite);
+    margin-bottom: 5px;
+}
+.ed-user-text {
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 0.98rem;
+    line-height: 1.45;
+    color: var(--ink);
+}
+.ed-turn-sep {
+    border-top: 1px solid var(--rule);
+    margin: 18px 0 14px 0;
+}
+div[data-testid="stLayoutWrapper"]:has(.trio-sticky-anchor),
+div[data-testid="stHorizontalBlock"]:has(.trio-sticky-anchor),
+div[data-testid="stVerticalBlock"]:has(.trio-sticky-anchor) {
+    overflow: visible !important;
+}
+div[data-testid="stHorizontalBlock"]:has(.trio-sticky-anchor) {
+    align-items: stretch !important;
+}
+div[data-testid="stColumn"]:has(.trio-sticky-anchor) {
+    position: sticky !important;
+    top: 80px !important;
+    align-self: flex-start !important;
+    z-index: 4 !important;
+}
+.trio-sticky-anchor {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 4px 4px 10px 4px;
+}
+.trio-sticky-perch {
+    width: 100%;
+    max-width: 124px;
+    border-bottom: 1px solid var(--ink);
+    display: flex;
+    justify-content: center;
+    padding-bottom: 0px;
+}
+div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] .trio-sticky-anchor) > div[data-testid="stColumn"]:nth-child(2) {
+    border-left: 1px solid var(--rule);
+    padding-left: 20px !important;
+}
+
+/* Mistral-style landing page hero styles */
+.ed-hero-wrap {
+    max-width: 780px;
+    margin: 26px auto 18px auto;
+    text-align: center;
+}
+.ed-hero-perch {
+    border-bottom: 1px solid var(--ink);
+    display: flex;
+    justify-content: center;
+    padding: 12px 0 0 0;
+    margin: 0 auto 18px auto;
+    max-width: 340px;
+}
+.ed-hero-title {
+    font-family: 'Space Grotesk', sans-serif;
+    font-weight: 500;
+    font-size: 1.75rem;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    margin: 6px 0 6px 0;
+}
+.ed-hero-sub {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px;
+    color: var(--graphite);
+    letter-spacing: 0.04em;
+    margin-bottom: 18px;
+}
+.ed-trio-meta {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--graphite);
+    margin-bottom: 6px;
+}
+
+/* Defaulted field inline 10px monospace tag (no bulky pill) */
+.defaulted-tag {
+    display: inline-block;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    color: var(--graphite);
+    text-transform: uppercase;
+    margin-bottom: 2px;
+}
+.supplied-tag {
+    display: inline-block;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    color: var(--ink);
+    text-transform: uppercase;
+    margin-bottom: 2px;
 }
 </style>
 """
 
-st.markdown(RETRO_TELEMETRY_CSS, unsafe_allow_html=True)
+st.markdown(clean_html(EDITORIAL_CSS), unsafe_allow_html=True)
+st.markdown(TRIO_CSS, unsafe_allow_html=True)
+
+
+def _aperture_logo_markup() -> str:
+    """Return custom assets/logo.png if present, else inline 8-blade Aperture optical-iris SVG."""
+    custom_logo = APP_DIR / "assets" / "logo.png"
+    if custom_logo.exists():
+        b64 = base64.b64encode(custom_logo.read_bytes()).decode("ascii")
+        return f"<img src='data:image/png;base64,{b64}' width='40' height='40' alt='Logo' style='display:block;' />"
+
+    # Mathematically exact 8-blade tangential optical shutter iris (Aperture Science 1970s style)
+    return clean_html("""
+<svg width="40" height="40" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-label="Aperture 8-blade iris">
+<defs>
+<clipPath id="iris-clip"><circle cx="18" cy="18" r="16.2"/></clipPath>
+</defs>
+<g class="aperture-iris-rot" clip-path="url(#iris-clip)">
+<circle cx="18" cy="18" r="16.2" fill="#181818"/>
+<polygon points="23.8,15.6 20.4,12.2 15.6,12.2 12.2,15.6 12.2,20.4 15.6,23.8 20.4,23.8 23.8,20.4" fill="#F7F7F5"/>
+<line x1="23.8" y1="15.6" x2="23.8" y2="35.0" stroke="#F7F7F5" stroke-width="1.65"/>
+<line x1="20.4" y1="12.2" x2="34.1" y2="25.9" stroke="#F7F7F5" stroke-width="1.65"/>
+<line x1="15.6" y1="12.2" x2="35.0" y2="12.2" stroke="#F7F7F5" stroke-width="1.65"/>
+<line x1="12.2" y1="15.6" x2="25.9" y2="1.9"  stroke="#F7F7F5" stroke-width="1.65"/>
+<line x1="12.2" y1="20.4" x2="12.2" y2="1.0"  stroke="#F7F7F5" stroke-width="1.65"/>
+<line x1="15.6" y1="23.8" x2="1.9"  y2="10.1" stroke="#F7F7F5" stroke-width="1.65"/>
+<line x1="20.4" y1="23.8" x2="1.0"  y2="23.8" stroke="#F7F7F5" stroke-width="1.65"/>
+<line x1="23.8" y1="20.4" x2="10.1" y2="34.1" stroke="#F7F7F5" stroke-width="1.65"/>
+</g>
+<circle cx="18" cy="18" r="16.2" fill="none" stroke="#181818" stroke-width="1.0"/>
+</svg>
+""")
+
+
+PIXEL_F1_SPRITE_SVG = clean_html("""
+<svg width="88" height="24" viewBox="0 0 44 12" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg" aria-label="F1 pixel telemetry sprite">
+<rect x="2"  y="2" width="2" height="3" fill="#181818"/>
+<rect x="4"  y="4" width="6" height="2" fill="#181818"/>
+<rect x="10" y="3" width="6" height="3" fill="#181818"/>
+<rect x="14" y="2" width="3" height="2" fill="#5E7291"/>
+<rect x="16" y="4" width="11" height="2" fill="#181818"/>
+<rect x="27" y="5" width="4" height="1" fill="#181818"/>
+<rect x="29" y="6" width="3" height="2" fill="#181818"/>
+<rect x="5"  y="6" width="4" height="4" fill="#181818"/>
+<rect x="6"  y="7" width="2" height="2" fill="#F7F7F5"/>
+<rect x="23" y="6" width="4" height="4" fill="#181818"/>
+<rect x="24" y="7" width="2" height="2" fill="#F7F7F5"/>
+<rect class="px-sig-1" x="35" y="7" width="2" height="3" fill="#181818"/>
+<rect class="px-sig-2" x="38" y="5" width="2" height="5" fill="#5E7291"/>
+<rect class="px-sig-3" x="41" y="3" width="2" height="7" fill="#181818"/>
+</svg>
+""")
 
 
 def _norm_num(token: str) -> str:
@@ -311,9 +577,9 @@ def _grounded_numbers_status(answer: str, rows: List[Dict[str, Any]], question: 
 
 def _grounding_label(resp: LLMResponse, rows: List[Dict[str, Any]], question: str) -> Tuple[str, str]:
     if resp.used_fallback or resp.error_banner:
-        return "FALLBACK", "retro-tag-muted"
+        return "FALLBACK", "px-dot-gray"
     ok, _ = _grounded_numbers_status(resp.answer, rows, question)
-    return ("GROUNDED", "retro-tag-ok") if ok else ("CHECK NUMBERS", "retro-tag-warn")
+    return ("GROUNDED", "px-dot-steel") if ok else ("CHECK NUMBERS", "px-dot-rust")
 
 
 def _render_agreement_strip(
@@ -334,30 +600,30 @@ def _render_agreement_strip(
         delta_ms = resp_a.latency_ms - resp_b.latency_ms
         faster_str = f"{short_b} (−{delta_ms:.0f} ms)"
 
-    tok_str = f"{short_a}: {resp_a.output_tokens} out vs {short_b}: {resp_b.output_tokens} out"
+    tok_str = f"{resp_a.output_tokens} vs {resp_b.output_tokens} out"
 
     if not rows:
-        agree_html = "<span class='retro-tag-ok'>AGREE (0 ROWS)</span>"
+        agree_dot, agree_lbl = "px-dot-steel", "AGREE (0 ROWS)"
     else:
         nums_a = _extract_core_numbers(resp_a.answer, rows, question)
         nums_b = _extract_core_numbers(resp_b.answer, rows, question)
         if nums_a == nums_b and (nums_a or not any(re.search(r"\d", str(v)) for r in rows for v in r.values() if v is not None)):
-            agree_html = "<span class='retro-tag-ok'>NUMERIC MATCH</span>"
+            agree_dot, agree_lbl = "px-dot-steel", "NUMERIC MATCH"
         elif nums_a & nums_b:
-            agree_html = "<span class='retro-tag-muted'>PARTIAL MATCH</span>"
+            agree_dot, agree_lbl = "px-dot-gray", "PARTIAL MATCH"
         else:
-            agree_html = "<span class='retro-tag-warn'>NUMERIC DIFF</span>"
+            agree_dot, agree_lbl = "px-dot-rust", "NUMERIC DIFF"
 
-    lbl_a, cls_a = _grounding_label(resp_a, rows, question)
-    lbl_b, cls_b = _grounding_label(resp_b, rows, question)
+    lbl_a, dot_a = _grounding_label(resp_a, rows, question)
+    lbl_b, dot_b = _grounding_label(resp_b, rows, question)
 
     st.markdown(
-        f"<div class='retro-agreement-bar'>"
-        f"<span><strong>FASTER:</strong> {html.escape(faster_str)}</span>"
-        f"<span><strong>TOKENS:</strong> {html.escape(tok_str)}</span>"
-        f"<span><strong>AGREEMENT:</strong> {agree_html}</span>"
-        f"<span><strong>A ({html.escape(short_a)}):</strong> <span class='{cls_a}'>{lbl_a}</span></span>"
-        f"<span><strong>B ({html.escape(short_b)}):</strong> <span class='{cls_b}'>{lbl_b}</span></span>"
+        f"<div class='ed-ledger'>"
+        f"<span>FASTER <strong>{html.escape(faster_str)}</strong></span>"
+        f"<span>TOKENS <strong>{html.escape(tok_str)}</strong></span>"
+        f"<span><span class='px-dot {agree_dot}'></span><strong>{agree_lbl}</strong></span>"
+        f"<span>A ({html.escape(short_a)}) <span class='px-dot {dot_a}'></span><strong>{lbl_a}</strong></span>"
+        f"<span>B ({html.escape(short_b)}) <span class='px-dot {dot_b}'></span><strong>{lbl_b}</strong></span>"
         f"</div>",
         unsafe_allow_html=True,
     )
@@ -399,6 +665,8 @@ def init_services():
 
 
 settings, neo, extractor, neural_clf, rule_clf, llm, predictor, schema_status = init_services()
+# Checked per rerun (mtime-guarded, <1 ms) so Krita edits to assets/trio_*.png hot-reload on refresh
+trio_assets = ensure_trio_assets(APP_DIR / "assets")
 
 # Initialize session state
 if "active_view" not in st.session_state:
@@ -430,17 +698,42 @@ if "pred_llm_error" not in st.session_state:
 cache: SessionCache = st.session_state.session_cache
 
 # ---------------------------------------------------------------------------
-# Top Vintage Telemetry Masthead Bar
+# Clean Editorial Top Header Bar + Perched Trio + 4px Pixel Checkered Rule
 # ---------------------------------------------------------------------------
+_last_msg = st.session_state.chat_history[-1] if st.session_state.chat_history else None
+if st.session_state.active_view == "Podium Prediction":
+    _header_pip = "apple"
+elif _last_msg and _last_msg.get("type") == "out_of_scope":
+    _header_pip = "question"
+else:
+    _header_pip = None
+
+_header_right_html = (
+    trio_html_widget(
+        trio_assets["idle"],
+        height_px=68,
+        pip=_header_pip,
+        night_auto=True,
+        show_tooltip=False,
+    )
+    if trio_assets.get("idle")
+    else PIXEL_F1_SPRITE_SVG
+)
+
 st.markdown(
-    """
-    <div class="retro-masthead">
-        <div class="retro-masthead-title">F1 GRAPH-RAG // SYMBOLIC + STATISTICAL TELEMETRY SYSTEM</div>
-        <div class="retro-masthead-sub">
-            Milestone 2 Neo4j Knowledge Graph (1950–2024) · Milestone 1 Saved Podium Classifier (τ = 0.809) · Grounded LLM Prose Layer
-        </div>
-    </div>
-    """,
+    clean_html(f"""
+<div class="ed-masthead" style="padding-bottom: 0px;">
+<div class="ed-masthead-left" style="padding-bottom: 12px;">
+{_aperture_logo_markup()}
+<div>
+<div class="ed-h1">Aperture F1 Telemetry.</div>
+<div class="ed-subtitle">Neo4j KG 1950–2024 · Saved M1 Classifier τ=0.809 · Grounded LLM</div>
+</div>
+</div>
+<div style="display:flex; align-items:flex-end; padding-right:6px;">{_header_right_html}</div>
+</div>
+<div class="ed-checkered-rule"></div>
+"""),
     unsafe_allow_html=True,
 )
 
@@ -449,7 +742,7 @@ st.markdown(
 # Sidebar: Navigation, Model Settings, Demo Buttons, Cache, Schema & Logs
 # ---------------------------------------------------------------------------
 with st.sidebar:
-    st.markdown("<div class='retro-section-bar'>00 // SYSTEM CONSOLE</div>", unsafe_allow_html=True)
+    st.markdown("<span class='ed-label'>SYSTEM CONSOLE</span>", unsafe_allow_html=True)
     view_choice = st.radio(
         "Active View",
         ["Chat Assistant", "Podium Prediction"],
@@ -457,7 +750,7 @@ with st.sidebar:
     )
     st.session_state.active_view = view_choice
 
-    st.markdown("<div class='retro-section-bar'>01 // LLM COMPARISON</div>", unsafe_allow_html=True)
+    st.markdown("<div class='ed-sidebar-group'>LLM COMPARISON</div>", unsafe_allow_html=True)
     model_ids = list(settings.models.keys())
     default_model_a_idx = model_ids.index("qwen/qwen3.8-27b") if "qwen/qwen3.8-27b" in model_ids else 0
     if "openai/gpt-oss-120b" in model_ids and model_ids.index("openai/gpt-oss-120b") != default_model_a_idx:
@@ -481,23 +774,23 @@ with st.sidebar:
         horizontal=True,
     )
 
-    st.markdown("<div class='retro-section-bar'>02 // DEMO SCENARIOS</div>", unsafe_allow_html=True)
+    st.markdown("<div class='ed-sidebar-group'>DEMO SCENARIOS</div>", unsafe_allow_html=True)
     for btn_label, demo_prompt in DEMO_SCENARIOS:
-        if st.button(btn_label, use_container_width=True, key=f"demo_{btn_label}"):
+        if st.button(btn_label, width="stretch", key=f"demo_{btn_label}"):
             st.session_state.active_view = "Chat Assistant"
             st.session_state.queued_chat_input = demo_prompt
             st.rerun()
 
-    st.markdown("<div class='retro-section-bar'>03 // SESSION CACHE</div>", unsafe_allow_html=True)
+    st.markdown("<div class='ed-sidebar-group'>SESSION ENTITY CACHE</div>", unsafe_allow_html=True)
     st.caption("Persists across follow-ups; out-of-scope turns preserve cache.")
     cache_view = cache.display_dict()
     st.table(pd.DataFrame(list(cache_view.items()), columns=["Slot", "Cached Value"]))
-    if st.button("Reset Session & Chat", use_container_width=True):
+    if st.button("Reset session & chat", width="stretch"):
         st.session_state.chat_history = []
         st.session_state.session_cache = SessionCache()
         st.rerun()
 
-    st.markdown("<div class='retro-section-bar'>04 // SCHEMA & LOGS</div>", unsafe_allow_html=True)
+    st.markdown("<div class='ed-sidebar-group'>SCHEMA & TURN LOGS</div>", unsafe_allow_html=True)
     if schema_status.get("online"):
         n_cnt = schema_status["nodes"]
         r_cnt = schema_status["relationships"]
@@ -507,21 +800,25 @@ with st.sidebar:
             and r_cnt == MILESTONE2_EXPECTED_RELS
             and MILESTONE2_EXPECTED_LABELS.issubset(labels_set)
         )
-        badge = "M2 SCHEMA INTACT" if intact else f"{len(labels_set)} LABELS"
+        status_lbl = "M2 SCHEMA INTACT" if intact else f"{len(labels_set)} LABELS LOADED"
         st.markdown(
-            f"<div class='retro-telemetry-strip'><strong>NEO4J ONLINE</strong><br>"
-            f"{n_cnt:,} nodes · {r_cnt:,} rels<br><span class='retro-tag-ok'>{badge}</span></div>",
+            f"<div class='ed-ledger' style='margin:4px 0 8px 0;'>"
+            f"<span><span class='px-dot px-dot-steel'></span><strong>NEO4J ONLINE</strong></span>"
+            f"<span>{n_cnt:,} nodes · {r_cnt:,} rels · {status_lbl}</span>"
+            f"</div>",
             unsafe_allow_html=True,
         )
     else:
         st.markdown(
-            "<div class='retro-telemetry-strip'><strong>NEO4J OFFLINE</strong><br>"
-            "<span class='retro-tag-muted'>SCHEMA CHECK UNAVAILABLE</span></div>",
+            "<div class='ed-ledger' style='margin:4px 0 8px 0;'>"
+            "<span><span class='px-dot px-dot-gray'></span><strong>NEO4J OFFLINE</strong></span>"
+            "<span>schema check unavailable</span>"
+            "</div>",
             unsafe_allow_html=True,
         )
 
     recent_logs, raw_log_text = _read_recent_logs(settings.log_path, limit=5)
-    with st.expander(f"TURN LOGS (LAST {len(recent_logs)})", expanded=False):
+    with st.expander(f"Recent turn logs ({len(recent_logs)} shown)", expanded=False):
         if recent_logs:
             summary_rows = [
                 {
@@ -532,13 +829,13 @@ with st.sidebar:
                 }
                 for rec in recent_logs
             ]
-            st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(summary_rows), width="stretch", hide_index=True)
             st.download_button(
                 "Download chat_turns.jsonl",
                 data=raw_log_text,
                 file_name="chat_turns.jsonl",
                 mime="application/json",
-                use_container_width=True,
+                width="stretch",
             )
         else:
             st.caption("No turns logged yet.")
@@ -574,13 +871,12 @@ def _prefill_prediction_view(active_entities: dict, pre_race_overrides: dict | N
 
 def _render_model_telemetry(resp: LLMResponse, rows: List[Dict[str, Any]], question: str, mode: str) -> None:
     is_grounded, extra = _grounded_numbers_status(resp.answer, rows, question)
-    ground_str = "GROUNDED DIGITS" if is_grounded else f"UNMATCHED: {', '.join(extra[:4])}"
+    dot = "px-dot-steel" if is_grounded else "px-dot-rust"
+    ground_str = "grounded digits" if is_grounded else f"unmatched: {', '.join(extra[:4])}"
     st.markdown(
-        f"<div class='retro-telemetry-strip'>"
-        f"LATENCY: <strong>{resp.latency_ms:.0f} ms</strong> · "
-        f"TOKENS: <strong>{resp.input_tokens}/{resp.output_tokens}</strong> · "
-        f"MODE: <strong>{html.escape(mode.upper())}</strong> · "
-        f"{html.escape(ground_str)}"
+        f"<div class='ed-telemetry-line'>"
+        f"{resp.latency_ms:.0f} ms · {resp.input_tokens}/{resp.output_tokens} tok · "
+        f"{html.escape(mode.lower())} · <span class='px-dot {dot}'></span>{html.escape(ground_str)}"
         f"</div>",
         unsafe_allow_html=True,
     )
@@ -625,8 +921,8 @@ def run_kg_turn(user_msg: str, intent: str, active_entities: dict) -> dict:
             scope_note=trace.scope_note,
             few_shot=few_shot,
         )
-        resp_a = llm.generate(settings.models[model_a_id], messages, fallback_rows=trace.rows, scope_note=trace.scope_note)
-        resp_b = llm.generate(settings.models[model_b_id], messages, fallback_rows=trace.rows, scope_note=trace.scope_note)
+        resp_a = llm.generate(settings.models[model_a_id], messages, fallback_rows=trace.rows, scope_note=trace.scope_note, max_tokens=900)
+        resp_b = llm.generate(settings.models[model_b_id], messages, fallback_rows=trace.rows, scope_note=trace.scope_note, max_tokens=900)
 
     for resp in (resp_a, resp_b):
         log_turn(
@@ -668,38 +964,119 @@ def run_kg_turn(user_msg: str, intent: str, active_entities: dict) -> dict:
 # VIEW 1: GROUNDED GRAPH-RAG CHAT VIEW
 # ===========================================================================
 if st.session_state.active_view == "Chat Assistant":
-    st.markdown("<div class='retro-section-bar'>VIEW 01 // GROUNDED KNOWLEDGE GRAPH ASSISTANT</div>", unsafe_allow_html=True)
-    st.caption(
-        "Strictly grounded in the unchanged Milestone 2 Neo4j Knowledge Graph (1950–2024). "
-        "Ask multi-hop F1 questions, follow up with 'And in 2020?', or request a pre-race podium prediction."
-    )
+    if not st.session_state.chat_history:
+        # Mistral-inspired pixel-grid computer scene top panel featuring large Trio
+        if trio_assets.get("idle"):
+            st.markdown(
+                render_mistral_computer_hero(
+                    trio_assets["idle"],
+                    kicker="MEET TRIO · APERTURE F1 NEO4J GRAPH-RAG CO-PILOT",
+                    headline_line1="Built for Grounded F1.",
+                    headline_line2="Ask Trio anything.",
+                    night_auto=True,
+                ),
+                unsafe_allow_html=True,
+            )
+        st.markdown(
+            clean_html("""
+<div class="ed-hero-sub" style="text-align:center; margin: 10px auto 16px auto; max-width: 720px;">
+Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–2024) or the saved Milestone 1 podium model (τ = 0.809).
+</div>
+"""),
+            unsafe_allow_html=True,
+        )
+        hcols = st.columns(len(HERO_STARTER_PROMPTS))
+        for col, (short_lbl, full_q) in zip(hcols, HERO_STARTER_PROMPTS):
+            with col:
+                if st.button(short_lbl, width="stretch", key=f"hero_{short_lbl}"):
+                    st.session_state.queued_chat_input = full_q
+                    st.rerun()
+        st.markdown("<div class='ed-hairline'></div>", unsafe_allow_html=True)
+    else:
+        st.markdown("<span class='ed-label'>VIEW 01 · SYMBOLIC GRAPH-RAG</span>", unsafe_allow_html=True)
+        st.markdown("<div class='ed-h2'>Ask Trio anything about Formula 1.</div>", unsafe_allow_html=True)
+        st.markdown("<div class='ed-hairline'></div>", unsafe_allow_html=True)
 
-    # Render full conversation history in the same thread
-    for msg in st.session_state.chat_history:
-        with st.chat_message(msg["role"]):
-            if msg["role"] == "user":
-                st.markdown(msg["content"])
-            elif msg["type"] == "clarification":
+    # Identify latest assistant turn so Trio animates with talking beak on the newest reply
+    last_assistant_idx = -1
+    for i, m in enumerate(st.session_state.chat_history):
+        if m.get("role") == "assistant":
+            last_assistant_idx = i
+
+    # Render conversational thread: User on the left, big sticky animated Trio on the left of each response on the right
+    for msg_idx, msg in enumerate(st.session_state.chat_history):
+        if msg["role"] == "user":
+            st.markdown(
+                clean_html(f"""
+<div class="ed-user-row">
+<div class="ed-user-bubble">
+<div class="ed-user-kicker">YOU</div>
+<div class="ed-user-text">{html.escape(str(msg["content"]))}</div>
+</div>
+</div>
+"""),
+                unsafe_allow_html=True,
+            )
+            continue
+
+        # Assistant response: sticky animated Trio on the left side, full response on the right side
+        trio_asset = (
+            trio_assets["talk"]
+            if (msg_idx == last_assistant_idx and trio_assets.get("talk"))
+            else (trio_assets.get("idle") or trio_assets.get("clean"))
+        )
+        reply_pip = "question" if msg.get("type") == "out_of_scope" else None
+
+        trio_col, reply_col = st.columns([1.25, 7.75], gap="medium")
+        with trio_col:
+            if trio_asset is not None:
+                trio_markup = trio_html_widget(
+                    trio_asset,
+                    height_px=108,
+                    pip=reply_pip,
+                    night_auto=True,
+                    show_tooltip=False,
+                )
+                st.markdown(
+                    clean_html(f"""
+<div class="trio-sticky-anchor">
+<div class="trio-sticky-perch">{trio_markup}</div>
+</div>
+"""),
+                    unsafe_allow_html=True,
+                )
+
+        with reply_col:
+            if msg["type"] == "clarification":
+                st.markdown("<div class='ed-trio-meta'>CLARIFICATION</div>", unsafe_allow_html=True)
                 st.warning(msg["content"])
             elif msg["type"] == "out_of_scope":
                 # Section 5.4: Out-of-domain refusal with NO retrieval trace
+                st.markdown("<div class='ed-trio-meta'>OUT OF SCOPE</div>", unsafe_allow_html=True)
                 st.info(msg["content"])
             elif msg["type"] == "in_domain":
-                col_a, col_b = st.columns(2)
+                intent_label = str(msg["intent"]).replace("_", " ").upper()
+                st.markdown(
+                    f"<div class='ed-trio-meta'>RESPONSE · {html.escape(intent_label)}</div>",
+                    unsafe_allow_html=True,
+                )
+                col_a, col_b = st.columns(2, gap="large")
                 turn_q = msg.get("question", "")
                 turn_mode = msg.get("prompt_style", prompt_style)
                 with col_a:
                     st.markdown(
-                        f"<div class='retro-model-header'>MODEL A // {html.escape(msg['resp_a'].model_id)}</div>",
+                        f"<div class='ed-model-col-a'>"
+                        f"<div class='ed-model-head'>MODEL A · {html.escape(msg['resp_a'].model_id)}</div>",
                         unsafe_allow_html=True,
                     )
                     if msg["resp_a"].error_banner:
                         st.error(msg["resp_a"].error_banner)
                     st.write(msg["resp_a"].answer)
                     _render_model_telemetry(msg["resp_a"], msg["trace"].rows, turn_q, turn_mode)
+                    st.markdown("</div>", unsafe_allow_html=True)
                 with col_b:
                     st.markdown(
-                        f"<div class='retro-model-header'>MODEL B // {html.escape(msg['resp_b'].model_id)}</div>",
+                        f"<div class='ed-model-head'>MODEL B · {html.escape(msg['resp_b'].model_id)}</div>",
                         unsafe_allow_html=True,
                     )
                     if msg["resp_b"].error_banner:
@@ -717,6 +1094,8 @@ if st.session_state.active_view == "Chat Assistant":
                     model_b_id=msg["resp_b"].model_id,
                     llm_skipped=msg.get("llm_skipped", False),
                 )
+
+        st.markdown("<div class='ed-turn-sep'></div>", unsafe_allow_html=True)
 
     typed_input = st.chat_input("Ask about F1 drivers, teams, circuits, pit stops, or 'Predict Norris at the 2024 Miami Grand Prix'...")
     queued_input = st.session_state.queued_chat_input
@@ -834,7 +1213,8 @@ if st.session_state.active_view == "Chat Assistant":
 # VIEW 2: PODIUM PREDICTION & EXPLAINER VIEW
 # ===========================================================================
 else:
-    st.markdown("<div class='retro-section-bar'>VIEW 02 // MILESTONE 1 PODIUM PREDICTOR & LIVE XAI EXPLAINER</div>", unsafe_allow_html=True)
+    st.markdown("<span class='ed-label'>VIEW 02 · MILESTONE 1 STATISTICAL MODEL & LIVE XAI</span>", unsafe_allow_html=True)
+    st.markdown("<div class='ed-h2'>Podium prediction explainer.</div>", unsafe_allow_html=True)
 
     # Quick Test Preset Selector
     pcol1, pcol2 = st.columns([3, 1])
@@ -842,7 +1222,7 @@ else:
         preset_choice = st.selectbox("Quick Test Presets", list(PREDICTION_PRESETS.keys()), index=0)
     with pcol2:
         st.markdown("<div style='height: 1.75rem;'></div>", unsafe_allow_html=True)
-        if st.button("Load Preset", use_container_width=True):
+        if st.button("Load preset", width="stretch"):
             preset_spec = PREDICTION_PRESETS[preset_choice]
             if preset_spec is None:
                 vals, defaulted, meta = predictor.lookup_driver_race(driver_id=None)
@@ -870,12 +1250,16 @@ else:
     defaulted_fields: set[str] = st.session_state.pred_defaulted
     current_vals: dict = st.session_state.pred_form_values
 
-    st.info(
-        f"**Target Entry:** {meta.get('driver_name', 'Driver')} — **{meta.get('race_label', 'Custom Pre-Race Input')}**. "
-        "Fields styled in **dashed gray (#E6E6E2)** were not supplied in chat and hold default values; edit any field and press **Predict**."
+    st.markdown(
+        f"<div class='ed-ledger'>"
+        f"<span>TARGET <strong>{html.escape(str(meta.get('driver_name', 'Driver')))}</strong></span>"
+        f"<span>ENTRY <strong>{html.escape(str(meta.get('race_label', 'Custom Pre-Race Input')))}</strong></span>"
+        f"<span><span class='px-dot px-dot-gray'></span>DEFAULTED FIELDS SHOWN IN GRAY (#E6E6E2) · EDITABLE</span>"
+        f"</div>",
+        unsafe_allow_html=True,
     )
 
-    # True retro dashed-gray styling for defaulted inputs (by aria-label + container)
+    # Section 4.a.1 compliance: visibly gray defaulted inputs (#E6E6E2 fill, 1px dashed #5C5C5C border, #5C5C5C text)
     aria_css_rules = []
     for fname in defaulted_fields:
         if fname in FEATURE_SPECS:
@@ -883,43 +1267,32 @@ else:
             lbl_str = f"{sp.label} [{sp.min_val:g}..{sp.max_val:g}]".replace('"', '\\"')
             aria_css_rules.append(
                 f'.stTextInput input[aria-label="{lbl_str}"] '
-                f'{{ background-color: #E6E6E2 !important; color: #5C5C5C !important; border: 1.5px dashed #5C5C5C !important; }}'
+                f'{{ background-color: #E6E6E2 !important; color: #5C5C5C !important; border: 1px dashed #5C5C5C !important; }}'
             )
     aria_css_block = "\n        ".join(aria_css_rules)
 
     st.markdown(
-        f"""
-        <style>
-        .defaulted-badge {{
-            display: inline-block;
-            background-color: #E6E6E2;
-            color: #5C5C5C;
-            border: 1px dashed #5C5C5C;
-            font-family: 'IBM Plex Mono', monospace;
-            font-size: 0.68rem;
-            font-weight: 600;
-            padding: 1px 6px;
-            margin-bottom: 2px;
-        }}
-        div[data-testid="stElementContainer"]:has(.defaulted-badge) + div[data-testid="stElementContainer"] input,
-        div[data-testid="stElementContainer"]:has(.defaulted-badge) + div[data-testid="stElementContainer"] div[data-baseweb="select"] > div,
-        div.element-container:has(.defaulted-badge) + div.element-container input,
-        div.element-container:has(.defaulted-badge) + div.element-container div[data-baseweb="select"] > div {{
-            background-color: #E6E6E2 !important;
-            color: #5C5C5C !important;
-            border: 1.5px dashed #5C5C5C !important;
-        }}
-        {aria_css_block}
-        </style>
-        """,
+        clean_html(f"""
+<style>
+div[data-testid="stElementContainer"]:has(.defaulted-tag) + div[data-testid="stElementContainer"] input,
+div[data-testid="stElementContainer"]:has(.defaulted-tag) + div[data-testid="stElementContainer"] div[data-baseweb="select"] > div,
+div.element-container:has(.defaulted-tag) + div.element-container input,
+div.element-container:has(.defaulted-tag) + div.element-container div[data-baseweb="select"] > div {{
+    background-color: #E6E6E2 !important;
+    color: #5C5C5C !important;
+    border: 1px dashed #5C5C5C !important;
+}}
+{aria_css_block}
+</style>
+"""),
         unsafe_allow_html=True,
     )
 
-    with st.form("podium_prediction_form"):
+    with st.form("podium_prediction_form", border=False):
         raw_form_inputs: dict[str, str] = {}
         supplied_map = meta.get("supplied_source", {})
         for group_name, group_cols in FEATURE_GROUPS.items():
-            st.markdown(f"<div class='retro-section-bar'>{group_name.upper()} FEATURES</div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='ed-section-head'>{group_name.upper()} FEATURES</div>", unsafe_allow_html=True)
             cols = st.columns(3)
             for idx, fname in enumerate(group_cols):
                 spec = FEATURE_SPECS[fname]
@@ -927,12 +1300,15 @@ else:
                     is_def = fname in defaulted_fields
                     if is_def:
                         st.markdown(
-                            f"<span class='defaulted-badge'>DEFAULTED // {html.escape(spec.unit)}</span>",
+                            f"<span class='defaulted-tag'>DEFAULT · {html.escape(spec.unit)}</span>",
                             unsafe_allow_html=True,
                         )
                     else:
-                        src_tag = "FROM CHAT" if supplied_map.get(fname) == "from_chat" else "RESOLVED"
-                        st.caption(f"{src_tag} · {spec.unit}")
+                        src_tag = "CHAT" if supplied_map.get(fname) == "from_chat" else "RESOLVED"
+                        st.markdown(
+                            f"<span class='supplied-tag'>{src_tag} · {html.escape(spec.unit)}</span>",
+                            unsafe_allow_html=True,
+                        )
 
                     init_val = current_vals.get(fname, "")
                     widget_label = f"{spec.label} [{spec.min_val:g}..{spec.max_val:g}]"
@@ -961,7 +1337,8 @@ else:
                             key=widget_key,
                         )
 
-        submitted = st.form_submit_button("Predict Podium & Explain", type="primary", use_container_width=True)
+        st.markdown("<div class='ed-hairline'></div>", unsafe_allow_html=True)
+        submitted = st.form_submit_button("Predict podium & explain", type="primary", width="stretch")
 
     if submitted:
         cleaned_features, validation_errors = validate_manual_features(raw_form_inputs)
@@ -1025,7 +1402,7 @@ else:
                 exp_messages,
                 fallback_rows=pred_fallback_rows,
                 scope_note=PREDICTION_FALLBACK_SCOPE_NOTE,
-                max_tokens=420,
+                max_tokens=900,
             )
             st.session_state.pred_llm_text = llm_exp.answer
             st.session_state.pred_llm_error = llm_exp.error_banner
@@ -1051,86 +1428,109 @@ else:
                 },
             )
 
-    # Display Prediction Metrics + Dual XAI Tabs + Consensus Badge + Pre-Race Leakage Audit
+    # Display Prediction Metrics + Dual XAI Tabs + Consensus Ledger + Pre-Race Leakage Audit
     if st.session_state.pred_output is not None:
         out = st.session_state.pred_output
         prev_prob = st.session_state.pred_prev_prob
-        st.markdown("---")
+        st.markdown("<div class='ed-hairline'></div>", unsafe_allow_html=True)
         m1, m2, m3 = st.columns(3)
         if prev_prob is not None:
             delta_pp = (out.probability - prev_prob) * 100.0
             delta_str = f"Δ {delta_pp:+.1f} pp vs prior (τ = {out.threshold:.1%})"
         else:
             delta_str = f"Milestone 1 τ = {out.threshold:.1%}"
-        m1.metric("Podium Probability Score", f"{out.probability:.1%}", delta_str)
-        m2.metric("Predicted Class", "PODIUM (TOP 3)" if out.predicted_podium else "OUTSIDE TOP 3")
+        m1.metric("Podium probability score", f"{out.probability:.1%}", delta_str)
+        m2.metric("Predicted class", "PODIUM (TOP 3)" if out.predicted_podium else "OUTSIDE TOP 3")
         actual_pos = meta.get("actual_finish")
         m3.metric(
-            "Actual Finish (Historical)",
+            "Actual finish (historical)",
             f"P{actual_pos} ({meta.get('actual_status')})" if actual_pos is not None else "Unknown / Future",
         )
 
-        # Cross-Method XAI Consensus Badge (SHAP ∩ LIME)
+        # Cross-Method XAI Consensus Inline Ledger (SHAP ∩ LIME)
         consensus = out.xai_consensus or compute_xai_consensus(
             out.top_positive_shap, out.top_negative_shap, out.lime_contributions, k=3
         )
         shared_str = ", ".join(consensus.get("shared_features", [])) or "none"
+        agree_n = consensus.get("agree_count", 0)
+        agree_k = consensus.get("k", 3)
+        cons_dot = "px-dot-steel" if agree_n >= 2 else ("px-dot-gray" if agree_n == 1 else "px-dot-rust")
         st.markdown(
-            f"<div class='retro-consensus-badge'>"
-            f"<strong>XAI CONSENSUS: {consensus.get('agree_count', 0)}/{consensus.get('k', 3)} "
-            f"TOP FEATURES AGREE (SHAP ∩ LIME)</strong>"
-            f" &nbsp;|&nbsp; Overlap: <code>{html.escape(shared_str)}</code>"
-            f" &nbsp;|&nbsp; SHAP top-3: <code>{html.escape(', '.join(consensus.get('shap_top', [])))}</code>"
-            f" &nbsp;|&nbsp; LIME top-3: <code>{html.escape(', '.join(consensus.get('lime_top', [])))}</code>"
+            f"<div class='ed-ledger'>"
+            f"<span><span class='px-dot {cons_dot}'></span><strong>XAI CONSENSUS: {agree_n}/{agree_k} TOP FEATURES AGREE (SHAP ∩ LIME)</strong></span>"
+            f"<span>OVERLAP <strong>{html.escape(shared_str)}</strong></span>"
+            f"<span>SHAP TOP-3 <strong>{html.escape(', '.join(consensus.get('shap_top', [])))}</strong></span>"
+            f"<span>LIME TOP-3 <strong>{html.escape(', '.join(consensus.get('lime_top', [])))}</strong></span>"
             f"</div>",
             unsafe_allow_html=True,
         )
 
-        left_plot, right_text = st.columns([1.15, 1])
-        with left_plot:
-            st.markdown("<div class='retro-section-bar'>LIVE LOCAL EXPLANATION // SHAP & LIME</div>", unsafe_allow_html=True)
-            tab_shap, tab_lime = st.tabs(["SHAP Plot", "LIME Plot"])
-            with tab_shap:
-                st.pyplot(out.shap_figure)
-            with tab_lime:
-                if out.lime_figure is not None:
-                    st.pyplot(out.lime_figure)
-                with st.expander("VIEW LIVE LIME WEIGHTS TABLE"):
-                    st.dataframe(pd.DataFrame(out.lime_contributions), use_container_width=True, hide_index=True)
-
-        with right_text:
-            st.markdown("<div class='retro-section-bar'>PLAIN-LANGUAGE F1 FAN EXPLANATION</div>", unsafe_allow_html=True)
-            if st.session_state.pred_llm_error:
-                st.error(st.session_state.pred_llm_error)
-            st.write(st.session_state.pred_llm_text)
-
-            # Strictly Pre-Race KG Context Card + Leakage-Audit Stamp
-            race_date_iso = meta.get("race_date_iso")
-            prerace_ctx = st.session_state.pred_prerace_facts or {}
-            if race_date_iso:
-                audit_clause = f"WHERE r.date < date('{race_date_iso}')"
-                audit_status = "ZERO POST-RACE ROWS PERMITTED"
-            else:
-                audit_clause = "NO HISTORICAL RACE DATE BOUND (CUSTOM/HYPOTHETICAL)"
-                audit_status = "ZERO POST-RACE ROWS QUERIED"
-
-            st.markdown(
-                f"<div class='retro-audit-card'>"
-                f"<div class='retro-audit-stamp'>PRE-RACE LEAKAGE AUDIT // {html.escape(audit_clause)} · {audit_status}</div>"
-                f"<div style='font-family:\"IBM Plex Mono\",monospace; font-size:0.75rem; color:#5C5C5C;'>"
-                f"Strictly pre-race KG evidence passed to the explanation prompt:"
-                f"</div></div>",
-                unsafe_allow_html=True,
-            )
-            if any(prerace_ctx.values()):
-                if prerace_ctx.get("driver_circuit_history"):
-                    st.markdown("**Driver Prior History at Circuit**")
-                    st.json(prerace_ctx["driver_circuit_history"])
-                if prerace_ctx.get("constructor_recent_reliability"):
-                    st.markdown("**Constructor Recent Reliability (Last 20 Entries)**")
-                    st.json(prerace_ctx["constructor_recent_reliability"])
-            else:
-                st.caption(
-                    "No prior circuit/constructor KG facts retrieved for this entry (custom scenario or Neo4j offline); "
-                    "zero post-race data ever enters the explanation prompt."
+        pred_trio_col, pred_body_col = st.columns([1.2, 7.8], gap="medium")
+        with pred_trio_col:
+            pred_trio_asset = trio_assets.get("talk") or trio_assets.get("idle")
+            if pred_trio_asset is not None:
+                pred_trio_markup = trio_html_widget(
+                    pred_trio_asset,
+                    height_px=100,
+                    pip="apple",
+                    night_auto=True,
+                    show_tooltip=False,
                 )
+                st.markdown(
+                    clean_html(f"""
+<div class="trio-sticky-anchor">
+<div class="trio-sticky-perch">{pred_trio_markup}</div>
+</div>
+"""),
+                    unsafe_allow_html=True,
+                )
+
+        with pred_body_col:
+            left_plot, right_text = st.columns([1.15, 1], gap="large")
+            with left_plot:
+                st.markdown("<span class='ed-label'>LIVE LOCAL EXPLANATION · SHAP & LIME</span>", unsafe_allow_html=True)
+                tab_shap, tab_lime = st.tabs(["SHAP Plot", "LIME Plot"])
+                with tab_shap:
+                    render_mpl_figure(out.shap_figure, facecolor="#F7F7F5", dpi=150)
+                with tab_lime:
+                    if out.lime_figure is not None:
+                        render_mpl_figure(out.lime_figure, facecolor="#F7F7F5", dpi=150)
+                    with st.expander("View live LIME weights table"):
+                        st.dataframe(pd.DataFrame(out.lime_contributions), width="stretch", hide_index=True)
+
+            with right_text:
+                st.markdown("<span class='ed-label'>PLAIN-LANGUAGE F1 FAN EXPLANATION</span>", unsafe_allow_html=True)
+                if st.session_state.pred_llm_error:
+                    st.error(st.session_state.pred_llm_error)
+                st.write(st.session_state.pred_llm_text)
+
+                # Strictly Pre-Race KG Context Ledger + Leakage-Audit Stamp
+                race_date_iso = meta.get("race_date_iso")
+                prerace_ctx = st.session_state.pred_prerace_facts or {}
+                if race_date_iso:
+                    audit_clause = f"WHERE r.date < date('{race_date_iso}')"
+                    audit_dot, audit_status = "px-dot-steel", "ZERO POST-RACE ROWS PERMITTED"
+                else:
+                    audit_clause = "NO HISTORICAL RACE DATE BOUND"
+                    audit_dot, audit_status = "px-dot-gray", "ZERO POST-RACE ROWS QUERIED"
+
+                st.markdown(
+                    f"<div class='ed-ledger'>"
+                    f"<span><span class='px-dot {audit_dot}'></span><strong>PRE-RACE LEAKAGE AUDIT</strong></span>"
+                    f"<span><code>{html.escape(audit_clause)}</code></span>"
+                    f"<span>{audit_status}</span>"
+                    f"</div>",
+                    unsafe_allow_html=True,
+                )
+                if any(prerace_ctx.values()):
+                    if prerace_ctx.get("driver_circuit_history"):
+                        st.markdown("<span class='ed-label'>DRIVER PRIOR HISTORY AT CIRCUIT</span>", unsafe_allow_html=True)
+                        st.json(prerace_ctx["driver_circuit_history"])
+                    if prerace_ctx.get("constructor_recent_reliability"):
+                        st.markdown("<span class='ed-label'>CONSTRUCTOR RECENT RELIABILITY (LAST 20 ENTRIES)</span>", unsafe_allow_html=True)
+                        st.json(prerace_ctx["constructor_recent_reliability"])
+                else:
+                    st.caption(
+                        "No prior circuit/constructor KG facts retrieved for this entry (custom scenario or Neo4j offline); "
+                        "zero post-race data ever enters the explanation prompt."
+                    )
