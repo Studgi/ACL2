@@ -175,7 +175,8 @@ it. Those are the honest numbers, and they are much lower.
 
 \begin{table}[htbp]
 \centering
-\small
+\footnotesize
+\setlength{\tabcolsep}{5pt}
 \begin{tabular}{@{}lcc@{}}
 \toprule
 & \textbf{Tuning set (50 Q)} & \textbf{Held-out set (30 Q)}\\
@@ -189,7 +190,7 @@ Neural (\code{all-MiniLM-L6-v2}, \code{top\_k=2}, 10 seeds) & 80.0\,\% & 46.7\,\
 Neural (\code{all-mpnet-base-v2}, \code{top\_k=1}, 10 seeds) & 84.0\,\% & 60.0\,\% \nb{(18/30)}\\
 Neural (\code{all-mpnet-base-v2}, \code{top\_k=2}, 10 seeds) & 90.0\,\% & 63.3\,\% \nb{(19/30)}\\
 \addlinespace
-LLM (\code{qwen/qwen3.8-27b}, temp\,=\,0, 4 ex./intent) & 96.0\,\% \nb{(48/50; 5/5 OOD; 1{,}870\,ms)} & \textbf{96.7\,\%} \nb{(29/30; 3/3 OOD; 3{,}044\,ms)}\\
+LLM (\code{qwen/qwen3.8-27b}, temp\,=\,0, 4 ex.) & 96.0\,\% \nb{(48/50; 1.87\,s)} & \textbf{96.7\,\%} \nb{(29/30; 3/3 OOD; 3.04\,s)}\\
 \bottomrule
 \end{tabular}
 \caption{Intent accuracy measured by \code{python -m evaluation.eval\_intents --include-llm}
@@ -436,11 +437,12 @@ supplied context} rather than recall of world knowledge, additional parameters b
 little --- and internal reasoning tokens in the 120B model even caused occasional empty
 completions under the initial 350-token cap.
 
-\textbf{Both safety behaviours are perfect.} Out-of-scope refusal is 1.00 for all four
-models (with explicit \code{is\_gold\_ood} tracking), and the causal-language flag on
-prediction explanations is clean (\code{non\_causal\_ok} = 1.00) for all four. The
-constraint that a feature contribution must not be presented as a cause held in every
-case.
+\textbf{Out-of-scope refusal is perfect; non-causal phrasing varies by model.}
+Out-of-scope refusal is 1.00 for all four models (with explicit \code{is\_gold\_ood}
+tracking). On the six live prediction explanations, the automated non-causal check
+(\code{non\_causal\_ok}) is \textbf{1.00} for \code{openai/gpt-oss-120b} and
+\code{openai/gpt-oss-20b}, \textbf{0.833} for \code{qwen/qwen3.8-27b}, and \textbf{0.667}
+for \code{allam-2-7b}.
 
 \subsection{Zero-shot versus few-shot}
 
@@ -453,42 +455,54 @@ tick (0.76 $\rightarrow$ 0.80). Because worked examples add substantial prompt t
 can introduce distracting number templates without improving the winning model,
 \textbf{zero-shot is deployed.}
 
-\subsection{Qualitative rubric template (40 items)}
+\subsection{Qualitative rubric evaluation (40 items)}
 
 To evaluate fluency and non-causal phrasing across all ten intents,
 \code{python -m evaluation.eval\_llms --qual-sheet --qual-csv evaluation/results/qual\_sheet.csv}
 generates a 40-item hand-scoring sheet (4 distinct questions per intent across all 10
 intents, including \code{podium\_prediction} and \code{out\_of\_scope}) showing every
-compared model's answer beside two independent 1--5 fluency slots and a binary
-causal-language flag. Table~6 provides the structured summary template ready for the two
-raters' hand-scored 1--5 fluency and causal flags from
-\code{evaluation/results/qual\_sheet.csv}.
+compared model's answer (160 ratings per rater). Table~\ref{tab:qual_rubric} aggregates
+Rater~1's completed scores from \code{evaluation/results/qual\_scores\_rater1.csv} via
+\code{python -m evaluation.aggregate\_qual}; Rater~2 is marked \code{---} because no
+second independent rater file (\code{qual\_scores\_rater2.csv}) has been recorded yet.
 
 \begin{table}[htbp]
 \centering
 \scriptsize
+\setlength{\tabcolsep}{5pt}
 \begin{tabular}{@{}lcccc@{}}
 \toprule
-\textbf{Intent (4 items each)} & \textbf{Items} & \textbf{Rater 1 Fluency (1--5)} & \textbf{Rater 2 Fluency (1--5)} & \textbf{Causal Flag (Y/N)}\\
+\textbf{Intent (4 items each)} & \textbf{Items} & \textbf{Rater 1 (1--5)} & \textbf{Rater 2 (1--5)} & \textbf{Causal Flag (Y)}\\
 \midrule
-\code{driver\_performance}       & 1--4   & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
-\code{constructor\_performance}  & 5--8   & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
-\code{head\_to\_head}            & 9--12  & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
-\code{race\_circuit\_facts}      & 13--16 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
-\code{qualifying\_grid}          & 17--20 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
-\code{pit\_stops\_strategy}      & 21--24 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
-\code{season\_history}           & 25--28 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
-\code{retirements\_reliability}  & 29--32 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
-\code{podium\_prediction}        & 33--36 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
-\code{out\_of\_scope}            & 37--40 & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
+\code{driver\_performance}       & 1--4   & 4.25 & --- & 0/16\\
+\code{constructor\_performance}  & 5--8   & 4.06 & --- & 0/16\\
+\code{head\_to\_head}            & 9--12  & 4.19 & --- & 0/16\\
+\code{race\_circuit\_facts}      & 13--16 & 4.06 & --- & 0/16\\
+\code{qualifying\_grid}          & 17--20 & 3.81 & --- & 0/16\\
+\code{pit\_stops\_strategy}      & 21--24 & 4.31 & --- & 0/16\\
+\code{season\_history}           & 25--28 & 3.94 & --- & 0/16\\
+\code{retirements\_reliability}  & 29--32 & 3.88 & --- & 0/16\\
+\code{podium\_prediction}        & 33--36 & 2.19 & --- & 4/16\\
+\code{out\_of\_scope}            & 37--40 & 5.00 & --- & 0/16\\
 \midrule
-\textbf{Overall (40 items)}      & 1--40  & \underline{\hspace{1.2cm}} & \underline{\hspace{1.2cm}} & \underline{\hspace{1.0cm}}\\
+\textbf{Overall (40 items)}      & 1--40  & \textbf{3.97} & --- & \textbf{4/160}\\
 \bottomrule
 \end{tabular}
-\caption{Qualitative rubric hand-scoring summary template (40 items: 4 per intent $\times$
-10 intents) ready for the two raters' hand-scored 1--5 fluency and causal flags from
-\code{evaluation/results/qual\_sheet.csv}.}
+\caption{Single-rater qualitative rubric summary across all 40 items (4 items $\times$ 4
+models = 16 ratings per intent; 160 total ratings), aggregated directly from
+\code{evaluation/results/qual\_scores\_rater1.csv} via
+\code{python -m evaluation.aggregate\_qual}. Rater~2 is reported as \code{---} (single
+rater scored).}
+\label{tab:qual_rubric}
 \end{table}
+
+\noindent Across all 40 items, \code{qwen/qwen3.8-27b} led in fluency at \textbf{4.78/5}
+(SD 0.62, \textbf{0/40} causal flags), ahead of \code{openai/gpt-oss-20b} (4.10/5, SD
+0.93), \code{openai/gpt-oss-120b} (3.65/5, SD 1.00, 0/40 causal flags), and
+\code{allam-2-7b} (3.35/5, SD 0.98). All \textbf{4} causal-language flags occurred on
+\code{podium\_prediction} (2 on \code{openai/gpt-oss-20b} and 2 on \code{allam-2-7b}),
+which was also the lowest-fluency intent (2.19/5) compared with 3.81--5.00 across the nine
+retrieval and refusal intents.
 
 \section{Podium prediction and its explanation}
 \label{sec:prediction}
@@ -640,7 +654,11 @@ First run                       & 0.84 & 0.48 & 0.40 & 0.28\\
 After the metric and retrieval fixes & \textbf{0.96} & \textbf{0.60} & \textbf{0.48} & \textbf{0.36}\\
 \bottomrule
 \end{tabular}
-\caption{Every model improved, because part of the problem was never the models.}
+\caption{Every model improved, because part of the problem was never the models. Note
+that this table isolates the earlier numeric-only faithfulness jump (0.84 $\rightarrow$
+0.96 on Qwen) resulting from the question-number metric fix and the Williams retrieval
+fix, whereas the main QA benchmark table in Section~4 applies the stricter combined
+numeric + entity-name faithfulness check (0.88 on Qwen).}
 \end{table}
 
 \noindent The honest reading is that \emph{measurement} accounted for much of the gain. A
