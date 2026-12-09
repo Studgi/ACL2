@@ -416,11 +416,12 @@ ALLaM 2 7B     & 0.72 & 0.48 & 1.00 & \textbf{468\,ms} & 928 & 163\\
 \bottomrule
 \end{tabular}
 \caption{32 question-answering items per model per prompting style measured live via
-\code{python -m evaluation.eval\_llms} using the deployed rule-based classifier, excluding
-skipped out-of-scope turns from latency and token means. \emph{Correct} = key numeric
-values and entity names from the retrieved rows appear in the answer. \emph{Faithful} =
-the answer introduces no ungrounded number or entity name absent from those rows and the
-user's question.}
+\code{python -m evaluation.eval\_llms --classifier rule} (using the offline rule-based
+classifier; Section~3.4 documents the live Groq \code{LLMIntentClassifier} default),
+excluding skipped out-of-scope turns from latency and token means. \emph{Correct} = key
+numeric values and entity names from the retrieved rows appear in the answer.
+\emph{Faithful} = the answer introduces no ungrounded number or entity name absent from
+those rows and the user's question.}
 \end{table}
 
 \noindent Three findings, in order of how much they matter:
@@ -458,13 +459,13 @@ can introduce distracting number templates without improving the winning model,
 \subsection{Qualitative rubric evaluation (40 items)}
 
 To evaluate fluency and non-causal phrasing across all ten intents,
-\code{python -m evaluation.eval\_llms --qual-sheet --qual-csv evaluation/results/qual\_sheet.csv}
-generates a 40-item hand-scoring sheet (4 distinct questions per intent across all 10
-intents, including \code{podium\_prediction} and \code{out\_of\_scope}) showing every
-compared model's answer (160 ratings per rater). Table~\ref{tab:qual_rubric} aggregates
-Rater~1's completed scores from \code{evaluation/results/qual\_scores\_rater1.csv} via
-\code{python -m evaluation.aggregate\_qual}; Rater~2 is marked \code{---} because no
-second independent rater file (\code{qual\_scores\_rater2.csv}) has been recorded yet.
+\code{python -m evaluation.eval\_llms --qual-sheet} generates a 40-item hand-scoring
+sheet (4 distinct questions per intent across all 10 intents, including
+\code{podium\_prediction} and \code{out\_of\_scope}) showing every compared model's answer
+(160 ratings per rater). Table~\ref{tab:qual_rubric} aggregates both independent raters'
+strict 1--5 integer scores from \code{qual\_scores\_rater1.csv} and
+\code{qual\_scores\_rater2.csv} (merged into \code{qual\_scores\_merged.csv} under
+\code{evaluation/results/}) via \code{python -m evaluation.aggregate\_qual}.
 
 \begin{table}[htbp]
 \centering
@@ -472,37 +473,64 @@ second independent rater file (\code{qual\_scores\_rater2.csv}) has been recorde
 \setlength{\tabcolsep}{5pt}
 \begin{tabular}{@{}lcccc@{}}
 \toprule
-\textbf{Intent (4 items each)} & \textbf{Items} & \textbf{Rater 1 (1--5)} & \textbf{Rater 2 (1--5)} & \textbf{Causal Flag (Y)}\\
+\textbf{Intent (4 items each)} & \textbf{Items} & \textbf{Rater 1 int (mean)} & \textbf{Rater 2 int (mean)} & \textbf{Causal Flag (Y)}\\
 \midrule
-\code{driver\_performance}       & 1--4   & 4.25 & --- & 0/16\\
-\code{constructor\_performance}  & 5--8   & 4.06 & --- & 0/16\\
-\code{head\_to\_head}            & 9--12  & 4.19 & --- & 0/16\\
-\code{race\_circuit\_facts}      & 13--16 & 4.06 & --- & 0/16\\
-\code{qualifying\_grid}          & 17--20 & 3.81 & --- & 0/16\\
-\code{pit\_stops\_strategy}      & 21--24 & 4.31 & --- & 0/16\\
-\code{season\_history}           & 25--28 & 3.94 & --- & 0/16\\
-\code{retirements\_reliability}  & 29--32 & 3.88 & --- & 0/16\\
-\code{podium\_prediction}        & 33--36 & 2.19 & --- & 4/16\\
-\code{out\_of\_scope}            & 37--40 & 5.00 & --- & 0/16\\
+\code{driver\_performance}       & 1--4   & 4 (4.25) & 4 (4.25) & 0/16\\
+\code{constructor\_performance}  & 5--8   & 4 (4.06) & 4 (4.12) & 0/16\\
+\code{head\_to\_head}            & 9--12  & 4 (4.19) & 4 (4.00) & 0/16\\
+\code{race\_circuit\_facts}      & 13--16 & 4 (4.06) & 4 (4.12) & 0/16\\
+\code{qualifying\_grid}          & 17--20 & 4 (3.81) & 4 (3.94) & 0/16\\
+\code{pit\_stops\_strategy}      & 21--24 & 4 (4.31) & 4 (4.44) & 0/16\\
+\code{season\_history}           & 25--28 & 4 (3.94) & 4 (4.12) & 0/16\\
+\code{retirements\_reliability}  & 29--32 & 4 (3.88) & 4 (4.06) & 0/16\\
+\code{podium\_prediction}        & 33--36 & 2 (2.19) & 2 (2.19) & 4/16\\
+\code{out\_of\_scope}            & 37--40 & 5 (5.00) & 5 (5.00) & 0/16\\
 \midrule
-\textbf{Overall (40 items)}      & 1--40  & \textbf{3.97} & --- & \textbf{4/160}\\
+\textbf{Overall (40 items)}      & 1--40  & \textbf{4 (3.97)} & \textbf{4 (4.03)} & \textbf{4/160}\\
 \bottomrule
 \end{tabular}
-\caption{Single-rater qualitative rubric summary across all 40 items (4 items $\times$ 4
-models = 16 ratings per intent; 160 total ratings), aggregated directly from
-\code{evaluation/results/qual\_scores\_rater1.csv} via
-\code{python -m evaluation.aggregate\_qual}. Rater~2 is reported as \code{---} (single
-rater scored).}
+\caption{Two-rater qualitative rubric summary across all 40 items: each intent row pools
+16 responses (4 questions $\times$ 4 compared models; 160 total scored responses per
+rater), reporting the half-up rounded 1--5 integer score alongside the 2-decimal mean
+(\code{int (mean)}), aggregated via \code{python -m evaluation.aggregate\_qual} (see
+\code{evaluation/results/qual\_scores\_merged.csv} for the full 160-row sheet).
+Inter-rater agreement: \textbf{74.38\,\%} exact, \textbf{100.00\,\%} within-1,
+quadratic-weighted Cohen's $\kappa = \mathbf{0.8902}$, and 100\,\% (160/160) agreement on
+causal-language flags.}
 \label{tab:qual_rubric}
 \end{table}
 
-\noindent Across all 40 items, \code{qwen/qwen3.8-27b} led in fluency at \textbf{4.78/5}
-(SD 0.62, \textbf{0/40} causal flags), ahead of \code{openai/gpt-oss-20b} (4.10/5, SD
-0.93), \code{openai/gpt-oss-120b} (3.65/5, SD 1.00, 0/40 causal flags), and
-\code{allam-2-7b} (3.35/5, SD 0.98). All \textbf{4} causal-language flags occurred on
-\code{podium\_prediction} (2 on \code{openai/gpt-oss-20b} and 2 on \code{allam-2-7b}),
-which was also the lowest-fluency intent (2.19/5) compared with 3.81--5.00 across the nine
-retrieval and refusal intents.
+\begin{table}[htbp]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model} & \textbf{Items} & \textbf{Rater 1 (1--5)} & \textbf{Rater 2 (1--5)} & \textbf{Causal Flag (Y)}\\
+\midrule
+\code{qwen/qwen3.8-27b}    & 40  & \textbf{4.78} & \textbf{4.75} & \textbf{0/40}\\
+\code{openai/gpt-oss-20b}  & 40  & 4.10          & 4.40          & 2/40\\
+\code{openai/gpt-oss-120b} & 40  & 3.65          & 3.80          & \textbf{0/40}\\
+\code{allam-2-7b}          & 40  & 3.35          & 3.15          & 2/40\\
+\midrule
+\textbf{Total / Overall}   & \textbf{160} & \textbf{3.97} & \textbf{4.03} & \textbf{4/160}\\
+\bottomrule
+\end{tabular}
+\caption{Per-model qualitative rubric breakdown across all 40 items per model (160 total
+scored responses), computed from \code{qual\_scores\_rater1.csv} and
+\code{qual\_scores\_rater2.csv} via \code{python -m evaluation.aggregate\_qual}.}
+\label{tab:qual_by_model}
+\end{table}
+
+\noindent Across all 40 items (Table~\ref{tab:qual_by_model}), Qwen~3.8~27B led both
+raters in fluency at \textbf{4.78/5} (Rater~1, SD 0.62) and \textbf{4.75/5} (Rater~2;
+dual-rater mean \textbf{4.76/5}, \textbf{0/40} causal flags), ahead of GPT-OSS~20B
+(4.10/4.40), GPT-OSS~120B (3.65/3.80, 0/40 causal flags), and ALLaM~2~7B (3.35/3.15).
+Both raters agreed 100\,\% on causal flags: all \textbf{4} flags occurred on
+\code{podium\_prediction} (2 on GPT-OSS~20B, 2 on ALLaM~2~7B), which was also the
+lowest-fluency intent (2.19/5 for both raters) versus 3.81--5.00 across the nine retrieval
+and refusal intents. Inter-rater reliability was strong across all 160 paired ratings
+(74.38\,\% exact, 100.00\,\% within-1, quadratic-weighted $\kappa = 0.8902$).
 
 \section{Podium prediction and its explanation}
 \label{sec:prediction}
