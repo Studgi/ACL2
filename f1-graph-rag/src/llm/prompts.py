@@ -385,13 +385,17 @@ def build_prediction_explainer_prompt(
         f"### Context\n"
         f"- Driver & Race: {driver_name} — {race_label}\n"
         f"- Predicted Podium Probability: {probability:.1%} (decision threshold: {threshold:.1%}) -> {verdict}\n"
-        f"- Placeholder Count: {len(defaulted)} of {len(feature_values)} feature values are "
-        f"DEFAULT PLACEHOLDERS, not known facts about this driver or race\n"
-        f"- Pre-Race Feature Values: {json.dumps(labelled_values, default=str)}\n"
-        f"- Features Pushing Probability UP (SHAP): {json.dumps(top_positive_shap, default=str)}\n"
-        f"- Features Pushing Probability DOWN (SHAP): {json.dumps(top_negative_shap, default=str)}\n"
-        f"- Global Model Importance (Milestone 1): {json.dumps(global_shap_summary)}\n"
-        f"- Strictly Pre-Race Knowledge Graph Facts: {json.dumps(prerace_kg_facts, default=str)}"
+        + (
+            f"- Placeholder Count: {len(defaulted)} of {len(feature_values)} feature values are "
+            f"DEFAULT PLACEHOLDERS, not known facts about this driver or race\n"
+            if defaulted
+            else "- Placeholder Count: 0 - every feature value below was supplied or looked up\n"
+        )
+        + f"- Pre-Race Feature Values: {json.dumps(labelled_values, default=str)}\n"
+        + f"- Features Pushing Probability UP (SHAP): {json.dumps(top_positive_shap, default=str)}\n"
+        + f"- Features Pushing Probability DOWN (SHAP): {json.dumps(top_negative_shap, default=str)}\n"
+        + f"- Global Model Importance (Milestone 1): {json.dumps(global_shap_summary)}\n"
+        + f"- Strictly Pre-Race Knowledge Graph Facts: {json.dumps(prerace_kg_facts, default=str)}"
     )
     task = (
         "### Task\n"
