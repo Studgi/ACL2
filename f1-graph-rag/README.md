@@ -18,7 +18,7 @@ The full analytical report is **[`report/report.pdf`](report/report.pdf)**, buil
 
 | Component | Location | What it does |
 |---|---|---|
-| **1a/1b Preprocessing** | `src/nlu/` | Rule-based **and** neural (`all-MiniLM-L6-v2`, `top_k=2` cosine mean over 10 seed phrasings/intent) intent classifiers over 10 intents; CSV-backed entity extraction with aliases, decade ranges, ambiguity and missing-entity checks |
+| **1a/1b Preprocessing** | `src/nlu/` | Three intent classifiers over 10 intents: rule-based, neural embeddings (`all-MiniLM-L6-v2` and `all-mpnet-base-v2`, `top_k=2` cosine mean over 10 seed phrasings/intent), and prompted LLM (`LLMIntentClassifier` using `qwen/qwen3.8-27b`); CSV-backed entity extraction with aliases, decade ranges, ambiguity and missing-entity checks |
 | **2 Graph retrieval** | `src/graph/` | ~17 parameterised Cypher templates routed by intent; every one ends in an aggregation or `LIMIT`; read-only Milestone 2 schema integrity check |
 | **3 LLM layer** | `src/llm/` | Persona/Context/Task prompt, zero-shot and few-shot, four Groq models compared, `"API connection error"` structured fallback for both Chat and Prediction views |
 | **4 Prediction & XAI** | `src/prediction/` | Milestone 1 feature builder + strict validation (range, type, cross-field checks) + saved model bundle (`joblib.load`, cached lookup table) + live SHAP & LIME plots with cross-method consensus |
@@ -61,9 +61,9 @@ are rejected without returning a probability.
 
 | Choice | Deployed | Reason (measured; see the report) |
 |---|---|---|
-| Intent classifier | **Rule-based** | Deterministic, 100% tuning / 43.3% held-out accuracy, and refuses all out-of-scope questions cleanly |
-| Language model | **Qwen 3.8 27B** | 1.00 correctness, 0.96 faithfulness, fastest, ~⅓ the output tokens |
-| Prompting | **Zero-shot** | Few-shot *reduced* faithfulness for 3 of 4 models and cost ~50% more input tokens |
+| Intent classifier | **`LLMIntentClassifier` (`qwen/qwen3.8-27b`)** | Default when `GROQ_API_KEY` is configured (automatic offline fallback to `RuleBasedIntentClassifier`): **96.0%** tuning / **96.7%** held-out accuracy and **3/3** unseen OOD refusal |
+| Language model | **Qwen 3.8 27B** | Joint-best **0.88** zero-shot correctness, best **0.88** strict faithfulness (`0.96` numeric-only), **0.917** explanation fidelity, and fewer than half the output tokens (`70` vs. `157–214`) |
+| Prompting | **Zero-shot** | Few-shot added ~50% input tokens (`522–600 → 789–928`), lowered Qwen faithfulness (`0.88 → 0.84`), and dropped GPT-OSS 120B correctness (`0.80 → 0.68`) |
 
 Models compared: GPT-OSS 120B, GPT-OSS 20B, Qwen 3.8 27B, ALLaM 2 7B — three families and
 four sizes, all on Groq's free tier.
@@ -116,15 +116,16 @@ whichever has them first.
 # Live Groq API & secret-hygiene verification (requires f1-graph-rag/.env)
 .\.venv\Scripts\python.exe tests/test_live_groq.py
 
-# Intent evaluation: 50-Q tuning & 30-Q held-out confusion matrices + embedding comparison
-.\.venv\Scripts\python.exe -m evaluation.eval_intents --compare-models
+# Intent evaluation: 50-Q tuning & 30-Q held-out confusion matrices (rules, embeddings, & live LLM)
+.\.venv\Scripts\python.exe -m evaluation.eval_intents --include-llm --compare-models
 
 # LLM benchmark (default: rule classifier, polite 2.0s Groq pacing + 429 retry)
 .\.venv\Scripts\python.exe -m evaluation.eval_llms
 
-# 40-item qualitative rubric sheet (4 distinct questions x 10 intents)
+# 40-item qualitative rubric sheet & two-rater aggregation (4 distinct questions x 10 intents)
 .\.venv\Scripts\python.exe -m evaluation.eval_llms --qual-sheet --qual-csv evaluation/results/qual_sheet.csv
 .\.venv\Scripts\python.exe -m evaluation.eval_llms --qual-sheet --dry-run --qual-csv evaluation/results/qual_sheet_template.csv
+.\.venv\Scripts\python.exe -m evaluation.aggregate_qual
 
 # Regenerate the monochrome schematic architecture diagram & rebuild PDF
 .\.venv\Scripts\python.exe report/make_architecture.py
