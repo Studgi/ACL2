@@ -598,12 +598,12 @@ def test_qualitative_sheet_and_eval_intents_consistency() -> None:
     assert feature_mentioned_in_text("driver_form_podium_rate", "His strong recent podium rate pushed the estimate up.")
     assert has_causal_violation("Starting on pole guarantees a podium.") is True
 
-    # Rule-based intent evaluation matches report.tex (50/50 tuning, 13/30 held-out)
+    # Rule-based intent evaluation matches report.tex (50/50 tuning, 14/30 held-out)
     rule_clf = RuleBasedIntentClassifier()
     acc_50 = compute_accuracy([lbl for _, lbl in EVAL_INTENT_SET], [rule_clf.classify(q).intent for q, _ in EVAL_INTENT_SET])
     acc_30 = compute_accuracy([lbl for _, lbl in HELDOUT_INTENT_SET], [rule_clf.classify(q).intent for q, _ in HELDOUT_INTENT_SET])
     assert acc_50 == 1.0, f"Expected 100% tuning accuracy, got {acc_50:.2%}"
-    assert round(acc_30, 4) == round(13 / 30, 4), f"Expected 13/30 (43.33%) held-out accuracy, got {acc_30:.2%}"
+    assert round(acc_30, 4) == round(14 / 30, 4), f"Expected 14/30 (46.67%) held-out accuracy, got {acc_30:.2%}"
 
     # OOD / latency aggregation excludes skipped OOD from latency means
     summary = summarize_qa_records([

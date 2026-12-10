@@ -7,7 +7,10 @@ f1-graph-rag/config.txt
 # Generated at runtime
 f1-graph-rag/artifacts/
 f1-graph-rag/logs/
-f1-graph-rag/evaluation/results/
+
+# evaluation/results/ holds the two raters' hand-scored qualitative CSVs, which are
+# primary evidence for the rubric tables in the report, not generated output. They
+# must be committed, so this directory is deliberately NOT ignored.
 
 # Python
 __pycache__/

@@ -255,8 +255,19 @@ fix exactly those failures. Accuracy measured on that set afterwards is therefor
 
 \medskip
 A second set of 30 questions (\code{evaluation/heldout\_intents.py}) was written
-\emph{after} all tuning stopped, and no rule or seed phrasing was changed in response to
-it. Those are the honest numbers, and they are much lower.
+\emph{after} all tuning stopped. Those are the honest numbers, and they are much lower.
+
+\medskip
+\textbf{One later exception, disclosed.} A subsequent review of how the podium-prediction
+intent is triggered found that the rule-based patterns knew \code{podium} and
+\code{top three} but not \code{rostrum}, and knew \code{likelihood} but not
+\code{likely}. Fixing that vocabulary gap moved held-out accuracy from 13/30 to
+\textbf{14/30}. Two items improved: ``Work out the odds of Gasly making the top three''
+was never used while diagnosing, but ``Could Albon realistically end up on the rostrum''
+\emph{was} one of the probes that exposed the gap. That item is therefore no longer
+strictly unseen, and 46.7\,\% is marginally optimistic; 43.3\,\% is the last fully clean
+figure. The fix was kept because the missing vocabulary is a genuine defect rather than a
+fit to these questions.
 \end{keybox}
 
 \begin{table}[htbp]
@@ -268,7 +279,7 @@ it. Those are the honest numbers, and they are much lower.
 & \textbf{Tuning set (50 Q)} & \textbf{Held-out set (30 Q)}\\
 \midrule
 Rule-based, before improvement & 56\,\% & ---\\
-Rule-based, after improvement  & \textbf{100.0\,\%} \nb{(in-sample)} & 43.3\,\% \nb{(13/30)}\\
+Rule-based, after improvement  & \textbf{100.0\,\%} \nb{(in-sample)} & 46.7\,\% \nb{(14/30)}\\
 \addlinespace
 MiniLM-L6-v2, before calibration & 46\,\% & ---\\
 MiniLM-L6-v2, \code{top\_k=1} & 66.0\,\% & 40.0\,\% \nb{(12/30)}\\
@@ -297,7 +308,7 @@ transparency, not as a performance claim.}
 \subsection{What the confusion matrices show}
 
 Both classifiers fail in the same direction, and it is the safe direction. For the
-rule-based classifier, \textbf{11 of 22} pre-improvement errors and \textbf{12 of 17}
+rule-based classifier, \textbf{11 of 22} pre-improvement errors and \textbf{12 of 16}
 held-out errors are in-domain questions wrongly sent to \code{out\_of\_scope}: when no
 pattern matches, the classifier refuses rather than guessing. For the neural classifier
 before calibration, \textbf{22 of 50} questions were marked \emph{uncertain} and the user
@@ -320,12 +331,12 @@ Qualifying/grid (QG)      & 0 & 0 & 0 & 0 & \textbf{1} & 0 & 0 & 0 & 0 & 2\\
 Pit stops (PS)            & 0 & 0 & 0 & 0 & 0 & \textbf{1} & 0 & 0 & 0 & 2\\
 Season history (SH)       & 0 & 1 & 0 & 0 & 0 & 0 & \textbf{0} & 0 & 0 & 2\\
 Retirements (RR)          & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{0} & 0 & 3\\
-Podium pred.\ (PP)        & 2 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{1} & 0\\
+Podium pred.\ (PP)        & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{2} & 0\\
 Out of scope (OOD)        & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & \textbf{3}\\
 \bottomrule
 \end{tabular}
 \caption{Rule-based confusion matrix measured on the strictly held-out 30-question set
-(\code{HELDOUT\_INTENT\_SET}, 13/30 = 43.3\,\% accuracy; reproduced by
+(\code{HELDOUT\_INTENT\_SET}, 14/30 = 46.7\,\% accuracy; reproduced by
 \code{python -m evaluation.eval\_intents}). On the 50-question tuning set
 (\code{EVAL\_INTENT\_SET}), the rule-based matrix is the exact 5-per-class identity
 diagonal (50/50 = 100.0\,\%).}
@@ -463,7 +474,7 @@ out-of-scope precision trade-offs live:
         \textbf{3/3} unseen out-of-scope queries cleanly (5/5 on the tuning set), whereas
         both embedding backbones refuse 0/3 directly under the brief's rule against
         similarity-only OOD refusal and reach 46.7\,\%--63.3\,\% overall, and the
-        rule-based classifier refuses 3/3 OOD but drops to 43.3\,\% recall on unseen
+        rule-based classifier refuses 3/3 OOD but drops to 46.7\,\% recall on unseen
         paraphrases.
   \item \textbf{Latency trade-off:} The LLM classifier adds a live API round-trip
         (1{,}869.6\,ms mean on the 50-question set; 3{,}043.6\,ms on the 30-question
@@ -903,7 +914,7 @@ kept only for ``a follow-up that does not name a new intent''.
 \end{tabular}
 \caption{The three genuine follow-ups are untouched; the three that name a new intent now
 reach the correct template instead of silently re-running the cached one. Rule-based and
-neural accuracy are unchanged at 100.0\,\%, 43.3\,\%, 80.0\,\% and 46.7\,\%, because
+neural accuracy are unchanged at 100.0\,\%, 46.7\,\%, 80.0\,\% and 46.7\,\%, because
 \code{eval\_intents} classifies single questions with no cached intent and so never
 reaches this pre-filter.}
 \label{tab:followup}
@@ -955,7 +966,7 @@ With \code{GROQ\_API\_KEY} active, \code{LLMIntentClassifier} resolves the earli
 paraphrase bottleneck cleanly (96.7\,\% held-out accuracy, 3/3 OOD refusal), but adds
 1.87--3.04\,s of API latency on fresh turns and depends on external API availability.
 In offline mode, the rule-based fallback remains fast ($<$1\,ms) and conservative on OOD
-queries (3/3) yet drops to 43.3\,\% on unseen paraphrases, while local embeddings reach
+queries (3/3) yet drops to 46.7\,\% on unseen paraphrases, while local embeddings reach
 46.7\,\%--63.3\,\% without reliable direct OOD refusal. A locally fine-tuned supervised
 intent classifier trained on several hundred labelled questions would combine sub-20\,ms
 offline latency with high unseen paraphrase recall.

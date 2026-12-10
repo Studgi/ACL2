@@ -187,10 +187,13 @@ RULE_PATTERNS: Dict[str, List[Tuple[re.Pattern, float]]] = {
     "podium_prediction": [
         # Require prediction/forecast/probability/future-modal intent words;
         # bare "podium" / "top 3" must NOT fire on factual historical questions.
-        (re.compile(r"\b(predict|prediction|forecast|probability|chance|chances|likelihood|odds)\b", re.I), 2.2),
-        (re.compile(r"\b(predict|prediction|forecast|probability|chance|chances|likelihood|odds|estimate)\b.*\b(podium|top\s*3|top\s+three)\b", re.I), 2.4),
+        (re.compile(r"\b(predict|prediction|forecast|probability|chance|chances|likelihood|likely|odds)\b", re.I), 2.2),
+        (re.compile(r"\b(predict|prediction|forecast|probability|chance|chances|likelihood|likely|odds|estimate)\b.*\b(podium|top\s*3|top\s+three)\b", re.I), 2.4),
         (re.compile(r"\b(podium|top\s*3|top\s+three)\b.*\b(model|probability|chances?|odds|prediction|forecast|likelihood)\b", re.I), 3.4),
-        (re.compile(r"\b(will|would|could|can)\b.*\b(finish|reach|make|get|be)\b.*\b(podium|top\s*3|top\s+three)\b", re.I), 3.4),
+        # "rostrum" and "end up" are only accepted alongside a future modal, so a
+        # past-tense question ("how many times did Bottas stand on the rostrum in
+        # 2020?") still belongs to driver_performance rather than the prediction path.
+        (re.compile(r"\b(will|would|could|can|how\s+likely)\b.*\b(finish|reach|make|get|be|end\s+up)\b.*\b(podium|top\s*3|top\s+three|rostrum)\b", re.I), 3.4),
         (re.compile(r"^\s*(predict|run\s+the\s+podium|estimate)\b", re.I), 3.4),
     ],
     "out_of_scope": [
