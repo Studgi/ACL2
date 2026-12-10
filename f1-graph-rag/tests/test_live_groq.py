@@ -183,8 +183,66 @@ def test_non_causal_prediction_explainer(settings, llm: LLMClient) -> None:
     print(f"  OK — {default_id} generated non-causal explanation ({resp.output_tokens} out tokens).")
 
 
+def test_defaults_not_stated_as_facts(settings, llm: LLMClient) -> None:
+    """Section 4.c: a defaulted value must never be reported as a fact about the race.
+
+    Four of six features here are placeholders, including a constructor podium rate of
+    0.0 and a driver form of 0.0 -- the values most likely to be turned into a confident
+    false claim such as "his team has not scored a podium this season".
+    """
+    print("\n[5/6] Testing that default placeholders are not stated as facts...")
+    defaulted = {
+        "constructor_form_podium_rate",
+        "driver_form_podium_rate",
+        "driver_standing_points",
+        "constructor_standing_points",
+    }
+    msgs = build_prediction_explainer_prompt(
+        driver_name="Oscar Piastri",
+        race_label="2026 Hypothetical Grand Prix",
+        probability=0.244,
+        threshold=0.809,
+        predicted_podium=False,
+        feature_values={
+            "grid_position": 6,
+            "qualifying_position": 6,
+            "constructor_form_podium_rate": 0.0,
+            "driver_form_podium_rate": 0.0,
+            "driver_standing_points": 0.0,
+            "constructor_standing_points": 0.0,
+        },
+        top_positive_shap=[{"feature": "grid_position", "shap_contribution": 0.21, "raw_value": 6}],
+        top_negative_shap=[
+            {"feature": "constructor_form_podium_rate", "shap_contribution": -0.44, "raw_value": 0.0},
+            {"feature": "driver_form_podium_rate", "shap_contribution": -0.31, "raw_value": 0.0},
+        ],
+        global_shap_summary=["grid_position (mean |SHAP| = 1.224)"],
+        prerace_kg_facts={},
+        defaulted_features=defaulted,
+    )
+    assert "DEFAULT PLACEHOLDER" in msgs[1]["content"], "Placeholders must be labelled in the data."
+
+    default_id = "qwen/qwen3.8-27b" if "qwen/qwen3.8-27b" in settings.models else next(iter(settings.models))
+    resp = call_with_retry(llm, settings.models[default_id], msgs, max_tokens=360)
+    assert resp.error_banner is None, f"Explainer call failed on {default_id}."
+
+    # Claims that would only be true if a placeholder were a real figure.
+    false_claim = re.search(
+        r"\b(has|have|has not|hasn't|scored|earned)\b[^.]{0,60}\b(no|zero|0)\b[^.]{0,40}"
+        r"\b(podium|podiums|points)\b(?![^.]{0,40}(placeholder|default|assum|not (known|supplied|provided)))",
+        resp.answer,
+        re.I,
+    )
+    assert not false_claim, (
+        f"A default placeholder was stated as fact ('{false_claim.group(0)}'): {resp.answer}"
+    )
+    hedged = re.search(r"\b(placeholder|default|assumed|not (known|supplied|provided))\b", resp.answer, re.I)
+    print(f"  OK — {default_id} did not assert placeholders as facts "
+          f"(hedging language present: {bool(hedged)}).")
+
+
 def test_api_connection_error_fallback(settings, llm: LLMClient) -> None:
-    print("\n[5/5] Testing exact 'API connection error' fallback (in-memory only)...")
+    print("\n[6/6] Testing exact 'API connection error' fallback (in-memory only)...")
     saved_key = os.environ.pop("GROQ_API_KEY", None)
     try:
         mcfg = next(iter(settings.models.values()))
@@ -211,6 +269,7 @@ def main() -> None:
     test_all_models_grounded_qa(settings, llm)
     test_empty_result_refusal(settings, llm)
     test_non_causal_prediction_explainer(settings, llm)
+    test_defaults_not_stated_as_facts(settings, llm)
     test_api_connection_error_fallback(settings, llm)
     print("\nALL LIVE GROQ & SECURITY CHECKS PASSED.")
 

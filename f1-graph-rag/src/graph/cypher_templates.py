@@ -7,6 +7,19 @@ from typing import Any, Dict, Optional
 
 from src.graph.neo4j_client import Neo4jClient, RetrievalResult
 
+# A race entry whose status is one of these never started the race, so it is neither a
+# classified finish nor a retirement.  Counting them would inflate a constructor's DNF
+# rate and list non-starters as retirements.  One definition, used by every template
+# that measures reliability, so the Cypher, the evaluation and the README agree.
+# Any status not in this list and not {'Finished', '+N Lap(s)'} counts as a DNF, so a
+# status we have not enumerated can never fall through silently.
+NON_STARTER_STATUSES = [
+    "Did not qualify",
+    "Did not prequalify",
+    "Withdrew",
+    "107% Rule",
+]
+
 
 @dataclass
 class SelectedTemplate:
@@ -130,6 +143,7 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
         // silently returned the constructor's entire history.
         WHERE ($startYear IS NULL OR s.year >= $startYear)
           AND ($endYear IS NULL OR s.year <= $endYear)
+          AND NOT st.status IN $nonStarterStatuses
           AND ($circuitId IS NULL OR EXISTS {
                 MATCH (r)-[:AT_CIRCUIT]->(ci:Circuit) WHERE ci.circuitId = $circuitId
               })
@@ -149,9 +163,10 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
         return SelectedTemplate(
             name="constructor_performance_and_reliability",
             cypher=cypher,
-            params={"constructorId": constructor_id, "startYear": start_year, "endYear": end_year, "circuitId": circuit_id},
+            params={"constructorId": constructor_id, "startYear": start_year, "endYear": end_year,
+                    "circuitId": circuit_id, "nonStarterStatuses": NON_STARTER_STATUSES},
             graph_cypher=None,  # Pure aggregation -> scalar/table summary
-            scope_note="Classified finishes include 'Finished' and lapped ('+N Lap(s)') statuses; excludes sprints.",
+            scope_note="Race starts only: entries that never started (did not qualify, did not prequalify, withdrew, 107% rule) are excluded from the denominator. A classified finish is 'Finished' or a lapped '+N Lap(s)' status; every other started entry counts as a DNF. Excludes sprint races.",
         )
 
     # ------------------------------------------------------------------
@@ -590,6 +605,7 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
             WHERE ($raceName IS NULL OR toLower(r.name) = toLower($raceName))
               AND ($circuitId IS NULL OR c.circuitId = $circuitId)
               AND NOT (st.status = 'Finished' OR st.status STARTS WITH '+')
+              AND NOT st.status IN $nonStarterStatuses
             RETURN r.year AS season,
                    r.name AS grand_prix,
                    d.forename + ' ' + d.surname AS driver,
@@ -611,9 +627,10 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
             return SelectedTemplate(
                 name="race_retirements",
                 cypher=cypher,
-                params={"season": season, "raceName": race_name, "circuitId": circuit_id},
+                params={"season": season, "raceName": race_name, "circuitId": circuit_id,
+                        "nonStarterStatuses": NON_STARTER_STATUSES},
                 graph_cypher=graph_cypher,
-                scope_note="All non-classified entries in the race (excludes 'Finished' and '+N Lap(s)').",
+                scope_note="Drivers who started the race but were not classified. Entries that never started (did not qualify, did not prequalify, withdrew, 107% rule) are not retirements and are excluded.",
             )
 
         cypher = """
@@ -622,6 +639,7 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
               (res)-[:BY_DRIVER]->(d:Driver),
               (res)-[:FOR_CONSTRUCTOR]->(con:Constructor)
         WHERE NOT (st.status = 'Finished' OR st.status STARTS WITH '+')
+          AND NOT st.status IN $nonStarterStatuses
           AND ($driverId IS NULL OR d.driverId = $driverId)
           AND ($constructorId IS NULL OR con.constructorId = $constructorId)
           AND ($startYear IS NULL OR s.year >= $startYear)
@@ -636,8 +654,9 @@ def _dispatch_template(intent: str, q: str, e: Dict[str, Any]) -> SelectedTempla
         return SelectedTemplate(
             name="retirement_status_breakdown",
             cypher=cypher,
-            params={"driverId": driver_id, "constructorId": constructor_id, "startYear": start_year, "endYear": end_year},
-            scope_note="Breakdown of non-classified Status nodes across matching entries.",
+            params={"driverId": driver_id, "constructorId": constructor_id, "startYear": start_year,
+                    "endYear": end_year, "nonStarterStatuses": NON_STARTER_STATUSES},
+            scope_note="Breakdown of retirement causes across started races. A classified finish is 'Finished' or '+N Lap(s)'; entries that never started are excluded.",
         )
 
     raise ValueError(f"No Cypher template registered for intent '{intent}'.")

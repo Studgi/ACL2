@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 QA_PERSONA = (
     "You are an expert Formula 1 Race Data Analyst and Archivist. "
@@ -357,18 +357,37 @@ def build_prediction_explainer_prompt(
     top_negative_shap: List[Dict[str, Any]],
     global_shap_summary: List[str],
     prerace_kg_facts: Dict[str, Any],
+    defaulted_features: Optional[Iterable[str]] = None,
 ) -> List[Dict[str, str]]:
-    """Build the non-causal, fan-friendly Milestone 1 prediction explanation prompt."""
+    """Build the non-causal, fan-friendly Milestone 1 prediction explanation prompt.
+
+    `defaulted_features` names the fields the user did not supply, which were filled
+    with a placeholder rather than a known value.  They are marked inside the feature
+    data itself, not only in the instructions, so the marking cannot be overlooked: an
+    imputed `constructor_form_podium_rate` of 0.0 must never be reported as "his team
+    has no podiums this season".
+    """
+    defaulted = set(defaulted_features or ())
     persona = (
         "You are a Formula 1 Broadcast Data Explainer speaking to a non-technical F1 fan. "
         "You explain machine-learning predictions clearly without ever claiming a feature causes a race outcome."
     )
     verdict = "PODIUM (Top 3)" if predicted_podium else "NOT PODIUM (Outside Top 3)"
+    labelled_values = {
+        name: (
+            {"value": value, "status": "DEFAULT PLACEHOLDER - not known for this race"}
+            if name in defaulted
+            else value
+        )
+        for name, value in feature_values.items()
+    }
     context = (
         f"### Context\n"
         f"- Driver & Race: {driver_name} — {race_label}\n"
         f"- Predicted Podium Probability: {probability:.1%} (decision threshold: {threshold:.1%}) -> {verdict}\n"
-        f"- Pre-Race Feature Values: {json.dumps(feature_values, default=str)}\n"
+        f"- Placeholder Count: {len(defaulted)} of {len(feature_values)} feature values are "
+        f"DEFAULT PLACEHOLDERS, not known facts about this driver or race\n"
+        f"- Pre-Race Feature Values: {json.dumps(labelled_values, default=str)}\n"
         f"- Features Pushing Probability UP (SHAP): {json.dumps(top_positive_shap, default=str)}\n"
         f"- Features Pushing Probability DOWN (SHAP): {json.dumps(top_negative_shap, default=str)}\n"
         f"- Global Model Importance (Milestone 1): {json.dumps(global_shap_summary)}\n"
@@ -383,7 +402,12 @@ def build_prediction_explainer_prompt(
         "'ensures', or 'leads to' a podium. Instead say 'the model relies heavily on...', "
         "'is strongly associated with...', or 'pushed the model's estimate up/down'.\n"
         "4. Incorporate the strictly pre-race Knowledge Graph facts if present.\n"
-        "5. Do NOT invent any feature, number, or historical fact outside the Context."
+        "5. Do NOT invent any feature, number, or historical fact outside the Context.\n"
+        "6. PLACEHOLDER RULE: any value whose status is 'DEFAULT PLACEHOLDER' was NOT supplied "
+        "and is NOT known for this race. Never state it as a fact about the driver, the team or "
+        "the season. Do not write things like 'his team has no podiums this season' from a "
+        "placeholder. If such a feature appears among the top SHAP contributions, say the model "
+        "leaned on an assumed default value and that the real figure was not provided."
     )
     return [
         {"role": "system", "content": persona},

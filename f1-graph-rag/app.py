@@ -1500,6 +1500,9 @@ div.element-container:has(.defaulted-tag) + div.element-container div[data-basew
                     top_negative_shap=pred_out.top_negative_shap,
                     global_shap_summary=pred_out.global_shap_summary,
                     prerace_kg_facts=prerace_facts,
+                    # Section 4.c: a defaulted value is not a fact about this race, so it
+                    # is labelled inside the feature data the model receives.
+                    defaulted_features=st.session_state.get("pred_defaulted", set()),
                 )
                 pred_fallback_rows = build_prediction_fallback_rows(
                     driver_name=meta.get("driver_name", "Driver"),

@@ -112,7 +112,7 @@ How many wins did Hamilton have at Silverstone before 2020? &
 \addlinespace
 \code{constructor\_\-performance} & constructor, year range &
 How reliable was Williams between 2014 and 2021? &
-320 entries, 266 classified, \textbf{83.13\,\%} finish rate, 0 wins\\
+319 starts, 266 classified, \textbf{83.39\,\%} finish rate, 0 wins\\
 \addlinespace
 \code{head\_to\_head} & driver, driver2, constructor &
 Who finished ahead more often, Norris or Ricciardo at McLaren? &
@@ -727,8 +727,9 @@ entire 1975--2024 history.}
 & The year filter sat under an \code{OPTIONAL MATCH}, where Cypher treats \code{WHERE} as
 part of the optional pattern rather than a row filter, so it never excluded a row. The
 parameters were correct throughout, which is why it was invisible. Rewritten as a plain
-\code{WHERE} with an \code{EXISTS} subquery; now returns 320 entries, matching Milestone
-2's own query~2 for the same team and window.\\
+\code{WHERE} with an \code{EXISTS} subquery; now returns the 2014--2021 window only
+(320 entries, of which 319 are race starts once non-starters are excluded --- see
+section~\ref{sec:improvements}).\\
 \addlinespace
 Model misread & Two models answered ``the data does not cover 2014--2021'' and were scored
 as unfaithful.
@@ -816,9 +817,25 @@ optional pattern rather than a row filter. Every year range was therefore ignore
 ``How reliable was Williams between 2014 and 2021?'' returned the team's entire
 1975--2024 history while the parameters were correct throughout, which is why it was
 invisible. Rewritten as a plain \code{WHERE} with an \code{EXISTS} subquery, it now
-returns \textbf{320 entries}, matching Milestone 2's own query~2 for the same team and
-window. Notably this defect surfaced only \emph{because} two models correctly refused to
-answer, saying the data did not cover the requested period.
+returns the requested window only: \textbf{320 entries}, matching Milestone 2's own
+query~2 for the same team and window, of which \textbf{319 are race starts} after the
+non-starter exclusion described below. Notably this defect surfaced only \emph{because}
+two models correctly refused to answer, saying the data did not cover the requested
+period.
+
+\paragraph{Reliability counted drivers who never started.} A constructor's finish rate
+divided classified finishes by \emph{every} entry, including the 1{,}613 graph-wide
+entries whose status is ``Did not qualify'', ``Did not prequalify'', ``Withdrew'' or
+``107\% Rule''. Those drivers never started, so they are neither a classified finish nor
+a retirement, and counting them depressed the denominator's meaning --- a team that
+failed to qualify a car was scored as if it had retired from the race. One
+\code{NON\_STARTER\_STATUSES} constant is now applied by the reliability template and by
+both retirement templates, so the Cypher, the evaluation and the README share a single
+definition. Williams 2014--2021 moves from 320 entries at 83.13\,\% to \textbf{319 starts
+at 83.39\,\%}; the effect is larger in eras with frequent pre-qualifying, where McLaren
+1980--1995 moves from 502 entries to \textbf{495 starts}. Any status that is neither a
+non-starter nor \code{Finished}/\code{+N Lap(s)} still counts as a DNF, so an
+unenumerated status cannot pass through silently.
 
 \paragraph{Measurement.} The faithfulness metric counted years echoed from the user's own
 question as invented numbers, so a model that correctly reported ``the data does not

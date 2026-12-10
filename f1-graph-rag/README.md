@@ -66,6 +66,39 @@ before the 2006 knockout format, and standings at a season opener. The form's he
 says so for each field. A blank field is accepted **only** when its flag is set; otherwise
 it is refused and no probability is returned.
 
+**2c. Valid ranges on the manual form.** Each field's bounds start from the min–max
+observed in the **2003–2024 Milestone 1 modelling data** — the window the model was
+trained, validated and tested on — and are then checked against what the feature *means*,
+because an observed extreme is not automatically a valid one:
+
+- rates (`driver_form_podium_rate`, `constructor_form_podium_rate`) are clamped to **0–1**
+  regardless of the data, since a share cannot leave that interval
+- counts and ranks (`driver_career_starts`, `round`, `field_size`, standings ranks) have a
+  **non-negative** lower bound
+- grid and qualifying positions are capped at **34**, above the largest field in the window
+- booleans are strictly **0/1**
+
+The extremes were inspected rather than trusted: Milestone 1 had already found and handled
+one implausible 1995 qualifying lap, which is why `q1_gap_percent` is bounded at 0–100 %
+rather than at the raw observed maximum.
+
+**2d. Two definitions the answers depend on.**
+
+- **Pole position = fastest in qualifying (P1 in a `Qualifying` node), not first on the
+  grid.** The grid can differ because of penalties, and on 2021–22 sprint weekends the
+  sprint set the grid — and sprints are not in the Milestone 2 graph, so crediting grid P1
+  would report a result the graph cannot show or explain.
+- **A DNF is any *started* race entry that is not classified.** Classified means status
+  `Finished` or a lapped `+N Lap(s)`. Entries that never started — `Did not qualify`,
+  `Did not prequalify`, `Withdrew`, `107% Rule` — are excluded from both the numerator and
+  the denominator, since they are neither a finish nor a retirement. Anything else,
+  including `Disqualified` and `Not classified`, counts as a DNF, so a status we have not
+  enumerated can never pass through silently. The list lives in one constant,
+  `NON_STARTER_STATUSES`, used by the reliability template and both retirement templates.
+
+Both definitions are repeated in the `scope_note` of the affected templates, so the
+grounded answer states them to the user.
+
 **2b. Races the model has already seen.** Any driver and race can be scored, including
 historical ones, but the prediction view shows a warning when the race falls inside the
 Milestone 1 **training** period (≤ 2015) or **validation** period (2016–2021), because the
