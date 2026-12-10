@@ -32,6 +32,11 @@
 \author{}
 \date{\today}
 
+% Long \code{} tokens and wide numeric tables cannot always be broken; let TeX
+% stretch the inter-word space a little further before it overflows the margin.
+\sloppy
+\emergencystretch=3.5em
+
 \begin{document}
 \maketitle
 \vspace{-1.2cm}
@@ -175,25 +180,30 @@ it. Those are the honest numbers, and they are much lower.
 
 \begin{table}[htbp]
 \centering
-\small
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
 \begin{tabular}{@{}lcc@{}}
 \toprule
 & \textbf{Tuning set (50 Q)} & \textbf{Held-out set (30 Q)}\\
 \midrule
 Rule-based, before improvement & 56\,\% & ---\\
-Rule-based, after improvement  & \textbf{100.0\,\%} \nb{(in-sample; $<$1\,ms)} & 43.3\,\% \nb{(13/30; 3/3 OOD)}\\
+Rule-based, after improvement  & \textbf{100.0\,\%} \nb{(in-sample)} & 43.3\,\% \nb{(13/30)}\\
 \addlinespace
-Neural (\code{all-MiniLM-L6-v2}, before calibration) & 46\,\% & ---\\
-Neural (\code{all-MiniLM-L6-v2}, \code{top\_k=1}, 10 seeds) & 66.0\,\% & 40.0\,\% \nb{(12/30)}\\
-Neural (\code{all-MiniLM-L6-v2}, \code{top\_k=2}, 10 seeds) & 80.0\,\% & 46.7\,\% \nb{(14/30)}\\
-Neural (\code{all-mpnet-base-v2}, \code{top\_k=1}, 10 seeds) & 84.0\,\% & 60.0\,\% \nb{(18/30)}\\
-Neural (\code{all-mpnet-base-v2}, \code{top\_k=2}, 10 seeds) & 90.0\,\% & 63.3\,\% \nb{(19/30)}\\
+MiniLM-L6-v2, before calibration & 46\,\% & ---\\
+MiniLM-L6-v2, \code{top\_k=1} & 66.0\,\% & 40.0\,\% \nb{(12/30)}\\
+MiniLM-L6-v2, \code{top\_k=2} & 80.0\,\% & 46.7\,\% \nb{(14/30)}\\
+mpnet-base-v2, \code{top\_k=1} & 84.0\,\% & 60.0\,\% \nb{(18/30)}\\
+mpnet-base-v2, \code{top\_k=2} & 90.0\,\% & 63.3\,\% \nb{(19/30)}\\
 \addlinespace
-LLM (\code{qwen/qwen3.8-27b}, temp\,=\,0, 4 ex./intent) & 96.0\,\% \nb{(48/50; 5/5 OOD; 1{,}870\,ms)} & \textbf{96.7\,\%} \nb{(29/30; 3/3 OOD; 3{,}044\,ms)}\\
+LLM, \code{qwen/qwen3.8-27b} & 96.0\,\% \nb{(48/50)} & \textbf{96.7\,\%} \nb{(29/30)}\\
 \bottomrule
 \end{tabular}
 \caption{Intent accuracy measured by \code{python -m evaluation.eval\_intents --include-llm}
-and \code{--compare-models}. Expanding general F1 seed phrasings from 5 to 10 per intent
+and \code{--compare-models}. All neural rows use 10 seed phrasings per intent; the LLM row
+uses \code{temperature=0} with 4 examples per intent. Out-of-scope refusal on the held-out
+set: 3/3 for the rule-based and LLM classifiers, 0/3 for both embedding backbones. Mean
+classification latency: $<$1\,ms (rules), $\sim$15\,ms (MiniLM), 1{,}870--3{,}044\,ms (LLM).
+Expanding general F1 seed phrasings from 5 to 10 per intent
 (without touching \code{heldout\_intents.py}), averaging top-2 cosine similarities
 (\code{top\_k=2}), and comparing \code{all-mpnet-base-v2} lifted held-out neural accuracy
 to 63.3\,\%. Adding \code{LLMIntentClassifier} (\code{qwen/qwen3.8-27b}) lifted strictly
@@ -415,7 +425,8 @@ ALLaM 2 7B     & 0.72 & 0.48 & 1.00 & \textbf{468\,ms} & 928 & 163\\
 \bottomrule
 \end{tabular}
 \caption{32 question-answering items per model per prompting style measured live via
-\code{python -m evaluation.eval\_llms} using the deployed rule-based classifier, excluding
+\code{python -m evaluation.eval\_llms}, which routes with the deterministic rule-based
+classifier so that every model sees identical retrieved rows, excluding
 skipped out-of-scope turns from latency and token means. \emph{Correct} = key numeric
 values and entity names from the retrieved rows appear in the answer. \emph{Faithful} =
 the answer introduces no ungrounded number or entity name absent from those rows and the
@@ -539,6 +550,7 @@ error analysis below and fixed by raising \code{max\_tokens} to 900). Section~\r
 returns to the remaining fidelity gap on smaller models.
 
 \section{Error analysis by stage}
+\label{sec:errors}
 
 Failures are grouped by the stage that caused them. Every item below is a defect that was
 found by running the system, not by reading the code, and each was fixed.
@@ -652,8 +664,149 @@ in-sample jump from 56\,\% to 100\,\% is disclosed as in-sample precisely becaus
 reporting it as an improvement would be the most flattering and least truthful number in
 this report.
 
+\section{Improvements}
+\label{sec:improvements}
+
+Every defect in section~\ref{sec:errors} was found by \emph{running} the system rather
+than by reading the code, and each one produced a change. The improvements fall into four
+groups.
+
+\paragraph{Entity extraction.} A stop-list was added to the surname pass. The dataset
+contains a 1960s driver named \textbf{Paddy Driver}, so the ordinary word ``driver'' in
+almost any question matched \code{driverId 310} and filtered every query to him ---
+``Which driver gained the most places at Monza in 2021?'' returned \textbf{zero rows}.
+Hill, Moss, Taylor and Brooks remain matchable because those are legitimate queries;
+only words that are far more often ordinary English were suppressed.
+
+\paragraph{Query routing.} Three routers used patterns of the form
+\code{\textbackslash b(chang|switch|mov)\textbackslash b}, where the trailing word
+boundary makes the stem \code{chang} unable to match \emph{changed} in any phrasing. The
+boundary was removed. Separately, the places-gained router matched the bare token
+\code{positions}, which also occurs in \emph{pole positions}, so pole questions were
+answered with grid-to-finish gains; the token was dropped and a \code{pole} guard added.
+
+\paragraph{Retrieval correctness.} The constructor-reliability template placed its year
+filter under an \code{OPTIONAL MATCH}, where Cypher treats \code{WHERE} as part of the
+optional pattern rather than a row filter. Every year range was therefore ignored:
+``How reliable was Williams between 2014 and 2021?'' returned the team's entire
+1975--2024 history while the parameters were correct throughout, which is why it was
+invisible. Rewritten as a plain \code{WHERE} with an \code{EXISTS} subquery, it now
+returns \textbf{320 entries}, matching Milestone 2's own query~2 for the same team and
+window. Notably this defect surfaced only \emph{because} two models correctly refused to
+answer, saying the data did not cover the requested period.
+
+\paragraph{Measurement.} The faithfulness metric counted years echoed from the user's own
+question as invented numbers, so a model that correctly reported ``the data does not
+cover 2014--2021'' was scored as unfaithful --- penalising the single behaviour the
+system most wants. Question numbers are now excluded, and a second strictly held-out
+intent set was written after all tuning stopped, because accuracy measured on the set
+used for diagnosis is an in-sample figure.
+
+\subsection{A worked example: follow-ups that name a new intent}
+
+\textbf{The limitation.} Follow-up handling is a deterministic pre-filter,
+\code{is\_implicit\_followup()}, that runs \emph{before} any classifier and reuses the
+cached intent. It accepted a message on two paths: explicit follow-up syntax
+(``what about \ldots'', ``and in \ldots''), or a short reply made only of known Formula 1
+entity tokens. The first path returned immediately, \emph{before} the check that vetoes a
+message naming a different intent --- a check that guarded only the second path.
+
+The consequence is that explicit follow-up syntax overrode intent changes entirely. With
+\code{driver\_performance} cached, ``\emph{What about his pit stops in Monaco?}'' kept
+\code{driver\_performance} and never reached \code{pit\_stops\_strategy}, even though the
+user had named the new intent outright. The brief is explicit that the cached intent is
+kept only for ``a follow-up that does not name a new intent''.
+
+\textbf{The fix.} The new-intent veto now applies to both paths:
+
+\begin{center}
+\code{return not \_has\_non\_entity\_intent\_trigger(cleaned)}
+\end{center}
+
+\textbf{The measured result} is in Table~\ref{tab:followup}, with
+\code{driver\_performance} cached throughout.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}p{0.325\textwidth} p{0.305\textwidth} p{0.305\textwidth}@{}}
+\toprule
+\textbf{Follow-up message} & \textbf{Before: template executed} & \textbf{After: template executed}\\
+\midrule
+``And in 2020?''
+  & \code{driver\_performance\_\-at\_circuit}
+  & \emph{unchanged}\\
+\addlinespace
+``What about Norris?''
+  & \code{driver\_performance\_\-at\_circuit}
+  & \emph{unchanged}\\
+\addlinespace
+``What about at Silverstone?''
+  & \code{driver\_performance\_\-at\_circuit}
+  & \emph{unchanged}\\
+\addlinespace
+``What about his pit stops in Monaco?''
+  & \code{driver\_performance\_\-at\_circuit} \textbf{(wrong)}
+  & \code{fastest\_or\_driver\_\-pit\_stops}\\
+\addlinespace
+``And what about his retirements?''
+  & \code{driver\_performance\_\-at\_circuit} \textbf{(wrong)}
+  & \code{retirement\_status\_\-breakdown}\\
+\addlinespace
+``What about qualifying in 2021?''
+  & \code{driver\_performance\_\-at\_circuit} \textbf{(wrong)}
+  & \code{driver\_qualifying\_\-stats}\\
+\bottomrule
+\end{tabular}
+\caption{The three genuine follow-ups are untouched; the three that name a new intent now
+reach the correct template instead of silently re-running the cached one. Rule-based and
+neural accuracy are unchanged at 100.0\,\%, 43.3\,\%, 80.0\,\% and 46.7\,\%, because
+\code{eval\_intents} classifies single questions with no cached intent and so never
+reaches this pre-filter.}
+\label{tab:followup}
+\end{table}
+
+\noindent \textbf{What that cost in practice.} The failure was silent: the wrong template
+still returned plausible rows, so the language model produced a confident, well-formed
+answer to a question nobody asked. Asking \emph{``What about his pit stops in Monaco?''}
+with \code{driver\_performance} cached returned, before and after:
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lp{0.70\textwidth}@{}}
+\toprule
+\textbf{Before} & \code{\{driver: Lewis Hamilton, circuit: Circuit de Monaco, starts: 17,
+wins: 3, podiums: 7, avg\_finish: 4.59\}}\\
+\addlinespace
+\textbf{After} & \code{\{season: 2011, grand\_prix: Monaco Grand Prix, driver: Lewis
+Hamilton, stop\_number: 2, lap: 43, duration\_sec: 19.347\}} \ (10 rows)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent The question asked about pit stops and the system returned \emph{finishing
+statistics} --- starts, wins and podiums --- with no indication that it had answered
+something else. This is the clearest argument in this report for showing the retrieval
+trace in the interface: the executed template name is visible to the user, so a
+mis-routed question can be seen rather than merely believed.
+
 \section{Remaining limitations}
 \label{sec:limits}
+
+\paragraph{The follow-up pre-filter is deterministic, not conversational.} The fix above
+narrows the failure but does not remove it, because continuity lives in Python state
+rather than in the model's context window: the classifier is sent \emph{one} message, never
+the conversation. Two failures remain. A follow-up carrying unrecognised words is refused
+outright --- ``\emph{And in 2020 in the mountains of California?}'' fails the entity-only
+path and is classified \code{out\_of\_scope}, discarding a perfectly good ``in 2020''.
+Conversely, ``\emph{What about 2024 in the mountains of California?}'' matches the
+follow-up syntax, extracts \code{season=2024}, and \textbf{silently drops} the unparsed
+words, answering a question the user did not ask. The principled fix is to pass the recent
+turns to \code{LLMIntentClassifier} and let it resolve reference in context: it could then
+route on ``2024'' \emph{and} say it did not understand ``the mountains of California'',
+rather than either refusing everything or ignoring the part it could not parse. That costs
+an API call on every follow-up, which the current design deliberately avoids.
 
 \paragraph{Intent classification trades offline speed against unseen paraphrase recall.}
 With \code{GROQ\_API\_KEY} active, \code{LLMIntentClassifier} resolves the earlier

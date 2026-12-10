@@ -23,6 +23,15 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT.parent
 sys.path.insert(0, str(ROOT))
 
+# Model answers contain characters the Windows console's default cp1252 codepage
+# cannot encode (GPT-OSS emits U+202F narrow no-break spaces), which otherwise
+# crashes this script with UnicodeEncodeError before any check is reported.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):  # pragma: no cover - non-standard stream
+        pass
+
 from config import load_settings
 from src.llm.llm_client import LLMClient
 from src.llm.prompts import build_grounded_qa_prompt, build_prediction_explainer_prompt

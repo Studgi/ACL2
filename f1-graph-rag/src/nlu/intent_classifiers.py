@@ -141,7 +141,12 @@ def is_implicit_followup(
         return False
 
     if any(p.search(cleaned) for p in FOLLOWUP_PATTERNS):
-        return True
+        # Explicit follow-up syntax ("what about ...", "and in ...") still has to
+        # yield when the message names a DIFFERENT intent: the brief keeps the
+        # cached intent only for a follow-up "that does not name a new intent".
+        # Without this, "What about his pit stops in Monaco?" silently stayed on
+        # the cached driver_performance intent and never reached pit_stops_strategy.
+        return not _has_non_entity_intent_trigger(cleaned)
 
     # Short replies without explicit follow-up phrasing must consist purely of F1 entity tokens
     raw_words = cleaned.rstrip("?!.").split()

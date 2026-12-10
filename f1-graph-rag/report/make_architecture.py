@@ -142,7 +142,7 @@ def main() -> None:
     ], "input")
 
     h2, cx_1a, b_1a = box(ax, 0.220, TOP, 0.215, "1a  Intent Classifier", [
-        "Rule-based (deployed)", "Neural: top-2 cosine",
+        "LLM qwen3.8-27b (deployed)", "Rule-based fallback / neural top-2",
         "10 intents + follow-ups", "No sim-only OOD refusal",
     ], "process")
 
