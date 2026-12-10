@@ -238,6 +238,37 @@ class SessionCache:
         self.pending_clarification = None
         return None
 
+    @staticmethod
+    def check_compound_question(user_text: str) -> Optional[str]:
+        """Return a clarification when one message contains two separate questions.
+
+        The pipeline answers one question per turn: a single intent selects a single
+        template. A message like "Who won the 2019 German GP? then Where is Spa?"
+        extracts entities from BOTH halves, so the template filters on a race name from
+        one and a circuit from the other and can never match. The honest failure is to
+        say the message holds two questions, not to report that the graph has no data --
+        it answers both perfectly when they are asked separately.
+        """
+        if not user_text:
+            return None
+        text = user_text.strip()
+        # A question mark with substantive text after it means a second question follows.
+        parts = [p.strip() for p in re.split(r"\?+", text) if p.strip()]
+        if len(parts) < 2 or not text.rstrip().endswith("?"):
+            # Also catch "... ? then ..." where the trailing mark is missing.
+            if not re.search(r"\?\s*\S", text):
+                return None
+        substantive = [p for p in parts if len(p.split()) >= 3]
+        if len(substantive) < 2:
+            return None
+        first, second = substantive[0], substantive[1]
+        second = re.sub(r"^(then|and then|also|and also|next|after that)\b[,\s]*", "", second, flags=re.I)
+        return (
+            "That message holds two questions, and I answer one per turn so each gets its "
+            "own retrieval and its own traceable Cypher query. Could you send them "
+            f"separately? Starting with: \"{first.strip()}?\" — then ask \"{second.strip()}?\""
+        )
+
     def check_dangling_time_reference(self, user_text: str) -> Optional[str]:
         """Return a clarification prompt for a temporal word with no year attached.
 

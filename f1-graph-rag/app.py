@@ -1288,6 +1288,14 @@ Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–20
             user_text=user_input,
         )
 
+        # Step F1: one message holding two questions would extract entities from both
+        # halves and filter one template on all of them, which can never match.
+        compound = cache.check_compound_question(user_input)
+        if compound:
+            st.session_state.chat_history.append({"role": "assistant", "type": "clarification", "content": compound})
+            st.session_state.trio_just_replied = True
+            st.rerun()
+
         # Step F2: "What about after?" names a new time window but no year, so the cached
         # window would survive and the previous question would be answered again.
         dangling_time = cache.check_dangling_time_reference(user_input)
