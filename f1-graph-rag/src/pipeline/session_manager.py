@@ -10,6 +10,26 @@ from src.nlu.intents import INTENT_SPECS
 
 PRONOUN_REF_RE = re.compile(r"\b(he|his|him|they|their|them|there)\b", re.I)
 
+# Words people wrap a disambiguation answer in. They carry no identifying information,
+# so they are stripped before the reply is matched against the candidate names.
+_CLARIFY_FILLER_WORDS = {
+    "i", "im", "we", "you", "it", "its", "the", "a", "an", "of", "to", "for",
+    "mean", "meant", "meaning", "means", "think", "thought", "want", "wanted",
+    "talking", "talk", "about", "refer", "referring", "asking", "ask", "said",
+    "please", "thanks", "thank", "yes", "yeah", "yep", "no", "nope", "ok", "okay",
+    "one", "option", "choice", "pick", "choose", "select", "that", "this", "was",
+    "is", "am", "are", "be", "my", "me", "sorry", "actually", "just", "lets",
+}
+
+# A reply may also select by position: "1", "the first one", "second".
+_ORDINAL_WORDS = {
+    "1": 0, "first": 0, "1st": 0,
+    "2": 1, "second": 1, "2nd": 1,
+    "3": 2, "third": 2, "3rd": 2,
+    "4": 3, "fourth": 3, "4th": 3,
+    "5": 4, "fifth": 4, "5th": 4,
+}
+
 
 @dataclass
 class SessionCache:
@@ -136,16 +156,35 @@ class SessionCache:
         pending = self.pending_clarification
         if pending["type"] == "ambiguity":
             reply_low = user_reply.strip().lower()
-            reply_tokens = [t for t in re.findall(r"[a-z0-9]+", reply_low) if len(t) >= 2]
+            # A natural reply is rarely the bare name: "I mean Lewis Hamilton", "the first
+            # one", "Lewis please". Matching required EVERY token to appear in the
+            # candidate label, so one filler word ("mean") discarded the whole answer and
+            # the question was then reclassified into a "please rephrase" reply.
+            # Single digits are kept so a bare "1" or "2" can select by position.
+            raw_tokens = [
+                t for t in re.findall(r"[a-z0-9]+", reply_low) if len(t) >= 2 or t.isdigit()
+            ]
+            reply_tokens = [t for t in raw_tokens if t not in _CLARIFY_FILLER_WORDS]
             matched_cand: Optional[Dict[str, Any]] = None
-            if reply_low:
+
+            # "1" / "2" / "the first one" / "the second" select by position.
+            ordinal = None
+            for token in raw_tokens:
+                if token in _ORDINAL_WORDS:
+                    ordinal = _ORDINAL_WORDS[token]
+                    break
+            if ordinal is not None and 0 <= ordinal < len(pending["candidates"]):
+                matched_cand = pending["candidates"][ordinal]
+
+            if matched_cand is None and reply_tokens:
                 for cand in pending["candidates"]:
                     label = (cand.get("full_name") or cand.get("circuit_name", "")).lower()
                     if reply_low in label:
                         matched_cand = cand
                         break
-                    # Also match if user typed e.g. "Michael Schumacher" or a distinct forename token
-                    if reply_tokens and all(re.search(rf"\b{re.escape(tok)}\b", label) for tok in reply_tokens):
+                    # Every meaningful token must appear in the label, so "Lewis Hamilton"
+                    # and a bare "Lewis" both resolve while "Michael" matches neither.
+                    if all(re.search(rf"\b{re.escape(tok)}\b", label) for tok in reply_tokens):
                         matched_cand = cand
                         break
 
