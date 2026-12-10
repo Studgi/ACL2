@@ -153,7 +153,82 @@ and \code{Result}$\rightarrow$\code{Race}$\rightarrow$\code{Season}), more than 
 multiple entities (head-to-head takes two drivers and a constructor), and six of the ten
 are new relative to the five Milestone 2 verification queries.
 
+\subsection{Four distinct questions per intent}
+\label{sec:fourq}
+
+An intent is a \emph{topic}; a question is a specific fact wanted within that topic.
+Changing the driver or the circuit does \emph{not} make a new question, because the intent
+already covers every driver and every circuit, and nor does rephrasing one. The system is
+therefore required to answer four genuinely different questions per intent --- and, as
+Table~\ref{tab:fourq} shows, one retrieval frequently answers several of them at once,
+because the template returns a bundle of related facts rather than a single number.
+\code{constructor\_performance} is the clearest case: a single template answers all four.
+
+\begin{longtable}{@{}p{0.20\textwidth} p{0.50\textwidth} p{0.235\textwidth}@{}}
+\caption{Four distinct questions per retrieval intent, each verified live against the
+graph. Every one of these 32 questions returns rows; the ``templates'' column counts how
+many distinct templates the four questions needed, so a count of 1 means one Cypher
+result answers all four.}\\
+\toprule
+\textbf{Intent} & \textbf{Four different questions} & \textbf{Templates used}\\
+\midrule
+\endfirsthead
+\multicolumn{3}{@{}l}{\itshape \small continued from the previous page}\\
+\toprule
+\textbf{Intent} & \textbf{Four different questions} & \textbf{Templates used}\\
+\midrule
+\endhead
+\bottomrule
+\endlastfoot
+\code{driver\_\-performance} &
+wins at a circuit · podiums in a season · average finish at a circuit · season points total &
+2\\
+\addlinespace
+\code{constructor\_\-performance} &
+reliability over a period · season points · season wins · record at a circuit &
+\textbf{1}\\
+\addlinespace
+\code{head\_to\_head} &
+who finished ahead more often · who outqualified whom · how many races they shared ·
+who scored more points &
+2\\
+\addlinespace
+\code{race\_circuit\_\-facts} &
+race winner · circuit location · races held at a circuit · the full race podium &
+3\\
+\addlinespace
+\code{qualifying\_grid} &
+places gained from the grid · pole count in a season · Q3 appearances · the pole-sitter
+of a race &
+3\\
+\addlinespace
+\code{pit\_stops\_\-strategy} &
+fastest stop in a race · average stops per race · a driver's stop count in a race ·
+quickest stop at a circuit &
+2\\
+\addlinespace
+\code{season\_history} &
+team changes between seasons · championship points leader · races in a season ·
+a team's line-up &
+4\\
+\addlinespace
+\code{retirements\_\-reliability} &
+most common DNF causes · who failed to finish a race · a team's DNF causes ·
+a driver's retirements by cause &
+2\\
+\label{tab:fourq}
+\end{longtable}
+
+\noindent The two non-retrieval intents are inherently single-question:
+\code{podium\_prediction} always asks ``score this driver at this race'' (the driver, race
+and grid slot vary, which is entity variation, not a new question), and
+\code{out\_of\_scope} is a refusal rather than a question. Paraphrase robustness is a
+separate property, measured in section~\ref{sec:intents}: the held-out set of 30 questions
+is phrased differently from every seed example, and the deployed classifier reaches
+96.7\,\% on it.
+
 \section{Intent classification: three approaches compared}
+\label{sec:intents}
 
 Three classifiers were built over the same ten labels: a rule-based one (weighted keyword
 and paraphrase patterns), a neural one (sentence embeddings from \code{all-MiniLM-L6-v2}
