@@ -49,6 +49,29 @@ The model, its `SimpleImputer + StandardScaler` pipeline, the explainer backgrou
 **Milestone 1 threshold of 0.809** are loaded from `artifacts/m1_podium_bundle.joblib`.
 **Nothing is refit inside the application.**
 
+**2a. How prediction defaults are chosen.** When the chat routes a message to the
+prediction view, each field is filled in one of two ways, and every defaulted field is
+shown **in gray**:
+
+- **Real pre-race values** when the driver and race exist in the dataset. These obey the
+  Milestone 1 leakage rules above, so only information available before the race is used —
+  never the result being predicted.
+- **The Milestone 1 training median** for anything else (a hypothetical driver-race pair,
+  a future race, or a blank manual form). Medians come from `train_medians` inside the
+  saved bundle, computed on training rows only.
+
+A feature that legitimately **does not exist** is left blank rather than defaulted, and is
+marked with its missingness flag: qualifying fields before 1994, `reached_q2`/`reached_q3`
+before the 2006 knockout format, and standings at a season opener. The form's help text
+says so for each field. A blank field is accepted **only** when its flag is set; otherwise
+it is refused and no probability is returned.
+
+**2b. Races the model has already seen.** Any driver and race can be scored, including
+historical ones, but the prediction view shows a warning when the race falls inside the
+Milestone 1 **training** period (≤ 2015) or **validation** period (2016–2021), because the
+model either fitted on that result or used it to choose the model and threshold. Only
+2022–2024 races are a genuinely unseen test.
+
 **3. Which questions are refused.** Anything outside Formula 1, and anything the graph
 cannot answer — salaries, weather, tyre compounds, helmet designs, paddock gossip, lap-level
 telemetry. Refusals execute no Cypher and show no retrieval trace, while preserving the

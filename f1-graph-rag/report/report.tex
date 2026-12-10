@@ -147,11 +147,17 @@ What is Verstappen's salary? &
 Refusal, no Cypher executed, no retrieval trace shown\\
 \end{longtable}
 
-\noindent The brief's structural requirements are met: more than three intents cross two
-or more hops (for example \code{Result}$\rightarrow$\code{Race}$\rightarrow$\code{Circuit}
-and \code{Result}$\rightarrow$\code{Race}$\rightarrow$\code{Season}), more than two take
-multiple entities (head-to-head takes two drivers and a constructor), and six of the ten
-are new relative to the five Milestone 2 verification queries.
+\noindent The structural requirements apply to the \textbf{eight data question types},
+since those are the intents backed by Cypher templates --- \code{out\_of\_scope} runs no
+query and \code{podium\_prediction} routes to the model. All three are met across those
+eight: more than three cross two or more hops (for example
+\code{Result}$\rightarrow$\code{Race}$\rightarrow$\code{Circuit} and
+\code{Result}$\rightarrow$\code{Race}$\rightarrow$\code{Season}), more than two take
+multiple entities (head-to-head takes two drivers and a constructor), and \textbf{six of
+the eight} are new relative to the five Milestone 2 verification queries. The eighth
+intent, \code{retirements\_reliability}, is a genuinely new family rather than a subset of
+a table row: no row covers retirement causes, and Table~\ref{tab:fourq} shows it answering
+four distinct questions of its own.
 
 \subsection{Four distinct questions per intent}
 \label{sec:fourq}
@@ -955,10 +961,16 @@ against that ceiling.
 them, which is why the threshold is 0.809 rather than 0.5. The ranking is usable; the
 numbers should not be read as true chances.
 
-\paragraph{Ambiguous surnames cost usability.} Asking the user to disambiguate every
-Verstappen, Schumacher and Hill is correct per the brief but makes common questions
-two-turn interactions. Ranking candidates by number of race entries and asking only when
-the top two are close would be a better trade.
+\paragraph{Ambiguous surnames cost a turn, by design.} Asking the user to disambiguate
+every Verstappen, Schumacher and Hill makes common questions two-turn interactions ---
+45 of the 802 distinct surnames in \code{drivers.csv} are shared by two or more drivers.
+Resolving them silently by prominence (Lewis Hamilton has 356 starts, Duncan Hamilton 5)
+would be more fluent, but the instructors ruled explicitly that a clarification must be
+asked whenever the name matches more than one real driver, however few starts the
+namesake has. The system therefore always asks, and the cost is accepted rather than
+optimised away. The only safe refinement would be narrowing candidates by a season the
+user already named --- ``Verstappen at the 2024 Miami Grand Prix'' cannot mean Jos, who
+retired in 2003 --- which removes the ambiguity rather than guessing through it.
 
 \paragraph{The evaluation sets are small.} 32 question-answering items and 30 held-out
 intent questions give noisy estimates; a single item is worth roughly 3 percentage points.

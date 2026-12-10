@@ -39,7 +39,14 @@ from src.pipeline.mascot import (
 )
 from src.pipeline.session_manager import SessionCache
 from src.pipeline.subgraph_view import render_mpl_figure, render_retrieval_trace
-from src.prediction.feature_builder import FEATURE_GROUPS, FEATURE_SPECS, FEATURES, validate_manual_features
+from src.prediction.feature_builder import (
+    FEATURE_GROUPS,
+    FEATURE_SPECS,
+    FEATURES,
+    TRAIN_END,
+    VALIDATION_END,
+    validate_manual_features,
+)
 from src.prediction.podium_model import SavedPodiumPredictor, compute_xai_consensus
 
 st.set_page_config(page_title="Aperture F1 Telemetry.", page_icon="◎", layout="wide")
@@ -1554,6 +1561,26 @@ div.element-container:has(.defaulted-tag) + div.element-container div[data-basew
                 "Actual finish (historical)",
                 f"P{actual_pos} ({meta.get('actual_status')})" if actual_pos is not None else "Unknown / Future",
             )
+
+            # The scored race may be one the Milestone 1 model already learned from, in
+            # which case the prediction is not a fair test of accuracy.  Predicting it is
+            # allowed; it is only flagged.
+            _race_iso = meta.get("race_date_iso")
+            _race_year = int(_race_iso[:4]) if _race_iso and _race_iso[:4].isdigit() else None
+            if _race_year is not None:
+                if _race_year <= TRAIN_END:
+                    st.warning(
+                        f"This race is from {_race_year}, inside the Milestone 1 **training** "
+                        f"period (<= {TRAIN_END}). The model fitted on this result, so the "
+                        f"prediction is not a fair test of its accuracy."
+                    )
+                elif _race_year <= VALIDATION_END:
+                    st.warning(
+                        f"This race is from {_race_year}, inside the Milestone 1 **validation** "
+                        f"period ({TRAIN_END + 1}-{VALIDATION_END}). The model was not fitted on "
+                        f"it, but these races chose the model and the {out.threshold:.3f} "
+                        f"threshold, so the prediction is still not an unseen test."
+                    )
 
             # Cross-Method XAI Consensus Inline Ledger (SHAP ∩ LIME)
             consensus = out.xai_consensus or compute_xai_consensus(
