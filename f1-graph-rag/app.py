@@ -1288,6 +1288,14 @@ Every fact comes from the unchanged Milestone 2 Neo4j Knowledge Graph (1950–20
             user_text=user_input,
         )
 
+        # Step F2: "What about after?" names a new time window but no year, so the cached
+        # window would survive and the previous question would be answered again.
+        dangling_time = cache.check_dangling_time_reference(user_input)
+        if dangling_time:
+            st.session_state.chat_history.append({"role": "assistant", "type": "clarification", "content": dangling_time})
+            st.session_state.trio_just_replied = True
+            st.rerun()
+
         # Step G: Check missing required entities
         missing_prompt = cache.check_missing_entities(intent_res.intent, active_entities)
         if missing_prompt:

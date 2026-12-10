@@ -238,6 +238,39 @@ class SessionCache:
         self.pending_clarification = None
         return None
 
+    def check_dangling_time_reference(self, user_text: str) -> Optional[str]:
+        """Return a clarification prompt for a temporal word with no year attached.
+
+        "What about after?" names a new time window but no year, so entity extraction
+        returns nothing and the cached window survives untouched -- the assistant then
+        silently re-answers the previous question on the previous years. The brief's rule
+        is to ask rather than guess, so the user is asked which year is meant, with the
+        boundary of the cached window offered as the likely answer.
+        """
+        if not user_text:
+            return None
+        text = user_text.strip().lower()
+        if re.search(r"\b(19[5-9]\d|20[0-2]\d)\b", text):
+            return None  # a year is present, nothing dangling
+        match = re.search(r"\b(after|before|since|until|prior\s+to|earlier|later)\b", text)
+        if not match:
+            return None
+
+        word = match.group(1)
+        hint = ""
+        start, end = self.entities.get("start_year"), self.entities.get("end_year")
+        if word in {"after", "since", "later"} and isinstance(end, int):
+            hint = f" For example, \"after {end}\"."
+        elif word in {"before", "until", "prior to", "earlier"} and isinstance(start, int):
+            # 1950 is the dataset floor rather than a boundary the user chose, so
+            # suggesting "before 1950" would be useless.
+            if start > 1950:
+                hint = f" For example, \"before {start}\"."
+        return (
+            f"Which year do you mean by \"{word}\"? I need a year to set the window, "
+            f"and I do not want to answer on the previous one.{hint}"
+        )
+
     def check_missing_entities(self, intent: str, active_entities: Dict[str, Any]) -> Optional[str]:
         """Return a clarification prompt if required entities for the intent are missing."""
         spec = INTENT_SPECS.get(intent)

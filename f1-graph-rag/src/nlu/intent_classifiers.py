@@ -46,7 +46,14 @@ _NON_FOLLOWUP_QUESTION_RE = re.compile(
     re.I,
 )
 
-_FOLLOWUP_CONNECTORS = {"and", "in", "at", "for", "of", "the", "vs", "versus", "or", "to"}
+_FOLLOWUP_CONNECTORS = {
+    "and", "in", "at", "for", "of", "the", "vs", "versus", "or", "to",
+    # Temporal prepositions, so a bare "after 2019" or "since 2020" is recognised as a
+    # follow-up that replaces the year window. Without these the connector check left
+    # "after" in the token list, it matched no known F1 entity, and a perfectly good
+    # follow-up was reclassified as out of scope.
+    "after", "before", "since", "until", "through", "from", "between", "during",
+}
 _YEAR_TOKEN_RE = re.compile(r"^(19[5-9]\d|20[0-2]\d)$")
 
 
