@@ -572,6 +572,26 @@ class LLMIntentClassifier:
         # 3. Clean whitespace/quotes/backticks and require exact match in VALID_INTENTS
         cleaned = (resp.answer or "").strip().strip("`'\" \t\r\n").lower()
         if cleaned == "unsure" or cleaned not in VALID_INTENTS:
+            # The classifier is sent one message, never the conversation, so a pronoun
+            # reference has no antecedent it can see: "How many points did he score in
+            # 2019?" is genuinely unclassifiable in isolation and the model says so.
+            # That sentence is one of the brief's four follow-up examples, though, and it
+            # must reuse the cached driver. When the only thing missing is the referent,
+            # keep the cached intent rather than asking the user to rephrase; the session
+            # cache already resolves "he" to the cached driver.
+            if (
+                cached_intent
+                and cached_intent != "out_of_scope"
+                and PRONOUN_FOLLOWUP_RE.search(text)
+                and not _has_ood_trigger(text)
+            ):
+                return IntentResult(
+                    intent=cached_intent,
+                    confidence=0.75,
+                    is_followup=True,
+                    reason="LLM was unsure on a pronoun reference; kept cached intent.",
+                    latency_ms=resp.latency_ms,
+                )
             return IntentResult(
                 intent="uncertain",
                 confidence=0.0,
